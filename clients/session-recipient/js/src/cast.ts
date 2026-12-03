@@ -118,6 +118,14 @@ type CommandOutcome =
     };
 
 /**
+ * The least time left in which the device-ID fallback is still tried. Less
+ * cannot connect and get an answer, and it also covers timer slack: the
+ * keyed attempt's own timer can fire a millisecond or two before
+ * `Date.now()` reaches the deadline, which would otherwise read as time left.
+ */
+const fallbackFloorMs = 250;
+
+/**
  * Sends one `cmd` request to the FF1 a grant is pinned to, on the keyed relay
  * channel `thumb(profile.sig)` and, only when that attempt provably reached
  * no one, once more on the device-ID channel.
@@ -132,7 +140,8 @@ type CommandOutcome =
  * `hello`): after anything else the FF1 may hold the request, and a second
  * copy could run it twice (§14.4). The second attempt seals a fresh envelope
  * through `reserve` and gets what is left of `timeoutMs`, so one request still
- * has one deadline. Accepted: a keyed channel that lists a peer other than
+ * has one deadline; with less than `fallbackFloorMs` left there is no second
+ * attempt. Accepted: a keyed channel that lists a peer other than
  * the FF1, while the FF1 is only on the device-ID channel, ends in a timeout
  * with no fallback.
  */
@@ -147,7 +156,7 @@ async function sendCommand(
   const deadline = Date.now() + timeoutMs;
   const keyed = await sendOnChannel(await thumbprint(record.profile.sig), record, cmd, req, reserve, timeoutMs, socketFactory);
   const remainingMs = deadline - Date.now();
-  if (keyed.kind === "reply" || !(keyed.error instanceof RelayUndeliveredError) || remainingMs <= 0) {
+  if (keyed.kind === "reply" || !(keyed.error instanceof RelayUndeliveredError) || remainingMs < fallbackFloorMs) {
     return keyed;
   }
   return sendOnChannel(record.deviceId, record, cmd, req, reserve, remainingMs, socketFactory);
