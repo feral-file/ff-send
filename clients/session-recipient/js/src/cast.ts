@@ -1,9 +1,28 @@
+import {
+  compressFromBytes,
+  featureDp1CallGz,
+  fitsLegacyRelayerFrame,
+  fitsSealed,
+  measurePlaylist,
+  planCast,
+  plainRequest,
+  readCapabilities,
+  refusedForSize,
+  type DeviceCapabilities
+} from "./castPlan.js";
 import type { DisplayGrantSession, EphemeralBrowserSession, RelayerSession } from "./client.js";
 import { findEnvelopeAnswer, openReply, sealRequest, type ReplyClaims } from "./control/codec.js";
 import { thumbprint } from "./control/jwk.js";
 import { RelayClient, RelayConnectError, RelayUndeliveredError, type SocketFactory } from "./control/relay-client.js";
 import { DisplayError } from "./errors.js";
-import { deleteStoredDisplayGrant, readStoredDisplayGrant, reserveCounter, type StoredDisplayGrant } from "./grantStore.js";
+import {
+  deleteStoredDisplayGrant,
+  readStoredDisplayGrant,
+  reserveCounter,
+  storeCapabilities,
+  type StoredCapabilities,
+  type StoredDisplayGrant
+} from "./grantStore.js";
 import { readStoredRelayerSession, removeStoredRelayerSession } from "./sessionStore.js";
 import { onPageVisible, pageHidden, watchPageHidden } from "./visibility.js";
 
@@ -13,9 +32,11 @@ export type DisplayDp1PlaylistOptions = {
   session: EphemeralBrowserSession;
   playlist: Dp1Playlist;
   /**
-   * Deadline for the whole relay round trip, connecting included (for a
-   * relayer session: the request, its one retry and reading the answer).
-   * Default 30 s, plus about a second per 24 KB of playlist over 32 KB.
+   * Deadline for each relay round trip, connecting included (for a relayer
+   * session: the request, its one retry and reading the answer). Default
+   * 30 s, plus about a second per 24 KB over 32 KB of the request as sent
+   * (compressed, where it is). A status read that decides how a playlist is
+   * sent takes at most 10 s of it.
    */
   timeoutMs?: number;
   /** Opens the relay WebSocket; defaults to the browser's `WebSocket`. */
@@ -60,7 +81,8 @@ const replayCounterJump = 1024;
 
 /**
  * The default deadline, as in ff-cli: a large command gets time to cross the
- * relay's byte ceiling chunk by chunk.
+ * relay's byte ceiling chunk by chunk. Measured on the request as sent, so a
+ * compressed playlist gets the time its compressed form needs.
  */
 function castDeadline(req: Record<string, unknown>): number {
   const size = JSON.stringify(req).length;
@@ -297,33 +319,143 @@ function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
-function resOk(res: unknown): boolean | undefined {
-  if (typeof res !== "object" || res === null || Array.isArray(res)) {
-    return undefined;
-  }
-  const ok = (res as Record<string, unknown>)["ok"];
-  return typeof ok === "boolean" ? ok : undefined;
-}
-
 /**
  * Displays a DP-1 playlist on the paired Art Computer. With a display grant it
- * seals `displayPlaylist` under the grant's keys and sends it over relay v2;
- * with a relayer session it POSTs the playlist to the legacy relayer's
- * `/api/cast`. The credential never leaves this origin's storage; `session`
- * names the pairing this page obtained.
+ * seals `displayPlaylist` under the grant's keys and sends it over relay v2,
+ * compressed where the FF1 accepts that; with a relayer session it POSTs the
+ * playlist to the legacy relayer's `/api/cast`. A playlist the Art Computer
+ * cannot take fails with `playlist_too_large`, before anything is sent where
+ * that is known in advance. The credential never leaves this origin's
+ * storage; `session` names the pairing this page obtained.
  */
 export async function displayDp1Playlist(options: DisplayDp1PlaylistOptions): Promise<void> {
   const { session } = options;
   if (session.kind === "relayerSession") {
     return acrossSuspension((stillWanted) => castWithRelayerSession(options, session, stillWanted));
   }
-  const req = { intent: { action: "now_display" }, dp1_call: options.playlist };
-  const result = await acrossSuspension((stillWanted) =>
-    runDisplayGrantCommand(session, "displayPlaylist", req, options.timeoutMs ?? castDeadline(req), options.socketFactory, stillWanted)
-  );
-  if (resOk(result) === false) {
+  return acrossSuspension((stillWanted) => displayWithGrant(options, session, stillWanted));
+}
+
+/** A status read's deadline when it only decides how a cast is sent. */
+const capabilitiesTimeoutMs = 10_000;
+/** How long a read that found no compression is trusted before the FF1 is asked again (it may have been updated). */
+const noCompressionRecheckMs = 24 * 60 * 60_000;
+
+/**
+ * One display request under a grant (feral-file/feral-file#3597, rules in
+ * src/castPlan.ts):
+ *
+ * 1. A playlist of 16 KiB or more is planned from what the FF1 advertises:
+ *    cached on the grant, or read with one `getDeviceStatus`. Before a
+ *    playlist is refused on cached values they are read again, since the
+ *    FF1 may have been updated since.
+ * 2. Sent compressed (`dp1_call_gz`) or plain, or refused as too large.
+ * 3. A verified `permission_denied` of the compressed form (§10 downgrade:
+ *    the device did not take what it advertised) clears the cached feature
+ *    and sends the playlist once more, plain, in a new envelope.
+ * 4. A player refusal (`playlist_invalid`) of a playlist over the FF1's
+ *    sizes is `playlist_too_large`; any other refusal `display_rejected`.
+ */
+async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void): Promise<void> {
+  const measured = measurePlaylist(options.playlist);
+  let known = measured.bytes >= compressFromBytes ? await knownCapabilities(options, session, stillWanted) : undefined;
+  let plan = await planCast(measured, known?.capabilities);
+  if (plan.kind === "too_large" && known?.cached === true) {
+    known = await readCapabilitiesFresh(options, session, stillWanted);
+    plan = await planCast(measured, known.capabilities);
+  }
+  if (plan.kind === "too_large") {
+    throw new DisplayError(plan.message, "playlist_too_large");
+  }
+  const send = (req: Record<string, unknown>): Promise<GrantReply> =>
+    sendGrantCommand(session, "displayPlaylist", req, options.timeoutMs ?? castDeadline(req), options.socketFactory, stillWanted);
+  let reply = await send(plan.req);
+  if (plan.compressed && !reply.claims.ok && reply.claims.code === "permission_denied") {
+    const limits = known?.capabilities.limits;
+    await cacheCapabilities(reply, limits === undefined ? { features: [] } : { features: [], limits });
+    const plain = plainRequest(measured.playlist);
+    if (!fitsSealed(plain)) {
+      throw new DisplayError(`the playlist is too large to send to this Art Computer without compression`, "playlist_too_large");
+    }
+    reply = await send(plain);
+  }
+  const limits = known?.capabilities.limits;
+  const tooLarge = (): DisplayError => new DisplayError("the Art Computer refused the playlist as too large", "playlist_too_large");
+  if (!reply.claims.ok) {
+    if (reply.claims.code === "command_failed" && playlistInvalid(reply.claims.res) && refusedForSize(measured, limits)) {
+      throw tooLarge();
+    }
+    return refuse(reply, "displayPlaylist");
+  }
+  if (replyOk(reply.claims.res) === false) {
+    if (playlistInvalid(reply.claims.res) && refusedForSize(measured, limits)) {
+      throw tooLarge();
+    }
     throw new DisplayError("FF1 rejected display request", "display_rejected");
   }
+}
+
+type KnownCapabilities = { capabilities: DeviceCapabilities; cached: boolean };
+
+/** The grant's cached capabilities while they hold, else a fresh read. */
+async function knownCapabilities(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void): Promise<KnownCapabilities> {
+  const record = await readStoredDisplayGrant(currentOrigin());
+  const cached = record?.ctl === session.ctl ? record.capabilities : undefined;
+  if (cached !== undefined && capabilitiesHold(cached, Date.now())) {
+    const capabilities: DeviceCapabilities = cached.limits === undefined ? { features: cached.features } : { features: cached.features, limits: cached.limits };
+    return { capabilities, cached: true };
+  }
+  return readCapabilitiesFresh(options, session, stillWanted);
+}
+
+/**
+ * A read that found compression holds until the site pairs again: if it
+ * turns wrong, the FF1 refuses and the cast goes plain at once. A read that
+ * found none is asked again after a day.
+ */
+function capabilitiesHold(cached: StoredCapabilities, now: number): boolean {
+  if (cached.features.includes(featureDp1CallGz)) {
+    return true;
+  }
+  const readAt = Date.parse(cached.readAt);
+  return Number.isFinite(readAt) && readAt <= now && now - readAt < noCompressionRecheckMs;
+}
+
+/**
+ * Reads the FF1's capabilities with one `getDeviceStatus` and caches them on
+ * the grant. A verified refusal of the read (FF OS 3.0.x answers
+ * `permission_denied`) means none: the cast goes plain. A read that got no
+ * verified reply, or one that says the grant is gone, throws as the cast
+ * would.
+ */
+async function readCapabilitiesFresh(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void): Promise<KnownCapabilities> {
+  const timeoutMs = Math.min(options.timeoutMs ?? capabilitiesTimeoutMs, capabilitiesTimeoutMs);
+  const reply = await sendGrantCommand(session, "getDeviceStatus", {}, timeoutMs, options.socketFactory, stillWanted);
+  let capabilities: DeviceCapabilities;
+  if (reply.claims.ok) {
+    capabilities = readCapabilities(reply.claims.res);
+  } else if (reply.claims.code === "permission_denied" || reply.claims.code === "command_failed" || reply.claims.code === "invalid_request") {
+    capabilities = { features: [] };
+  } else {
+    return refuse(reply, "getDeviceStatus");
+  }
+  await cacheCapabilities(reply, capabilities);
+  return { capabilities, cached: false };
+}
+
+/** Best effort: a cache that cannot be written costs one more status read next time. */
+async function cacheCapabilities({ origin, record }: GrantReply, capabilities: DeviceCapabilities): Promise<void> {
+  try {
+    await storeCapabilities(origin, record.ctl, { ...capabilities, readAt: new Date().toISOString() });
+  } catch {
+    // Nothing to do: the cast does not depend on the cache.
+  }
+}
+
+/** A player's refusal of the document itself: `playlist_invalid` from the player, or `playlistInvalid` from feral-controld. */
+function playlistInvalid(res: unknown): boolean {
+  const body = isRecord(res) && isRecord(res["message"]) ? res["message"] : res;
+  return isRecord(body) && (body["code"] === "playlist_invalid" || body["error"] === "playlistInvalid");
 }
 
 /** Reads the paired Art Computer's screen rotation over relay v2. */
@@ -344,16 +476,45 @@ export async function getDeviceStatus(options: GetDeviceStatusOptions): Promise<
   }
 }
 
+type GrantCommand = "displayPlaylist" | "getDeviceStatus";
+
+/** A verified FF1 reply, with the grant it was sent under. */
+type GrantReply = { claims: ReplyClaims; origin: string; record: StoredDisplayGrant };
+
+function requestNameOf(command: GrantCommand): string {
+  return command === "displayPlaylist" ? "display request" : "status request";
+}
+
+/** Sends one command under the stored grant and returns `res` of a verified `ok` reply; a verified refusal throws the error it means. */
 async function runDisplayGrantCommand(
   session: DisplayGrantSession,
-  command: "displayPlaylist" | "getDeviceStatus",
+  command: GrantCommand,
   req: Record<string, unknown>,
   timeoutMs: number,
   socketFactory: SocketFactory | undefined,
   /** Runs once the relay connection is up, just before the request is sealed; a throw sends nothing and takes no counter. */
   stillWanted: () => void = () => undefined
 ): Promise<unknown> {
-  const requestName = command === "displayPlaylist" ? "display request" : "status request";
+  const reply = await sendGrantCommand(session, command, req, timeoutMs, socketFactory, stillWanted);
+  if (reply.claims.ok) {
+    return reply.claims.res;
+  }
+  return refuse(reply, command);
+}
+
+/**
+ * Sends one command under the stored grant and returns the FF1's verified
+ * reply, refusal or not. Throws when no verified reply arrived.
+ */
+async function sendGrantCommand(
+  session: DisplayGrantSession,
+  command: GrantCommand,
+  req: Record<string, unknown>,
+  timeoutMs: number,
+  socketFactory: SocketFactory | undefined,
+  stillWanted: () => void
+): Promise<GrantReply> {
+  const requestName = requestNameOf(command);
   const origin = currentOrigin();
   const record = await readStoredDisplayGrant(origin);
   if (record === undefined) {
@@ -395,10 +556,12 @@ async function runDisplayGrantCommand(
     }
     throw new UnansweredError(`${requestName} failed: ${outcome.error.message}`);
   }
-  const { claims } = outcome;
-  if (claims.ok) {
-    return claims.res;
-  }
+  return { claims: outcome.claims, origin, record };
+}
+
+/** Turns a verified refusal into the error it means, deleting the grant or moving its counter where the code says to. */
+async function refuse({ claims, origin, record }: GrantReply, command: GrantCommand): Promise<never> {
+  const requestName = requestNameOf(command);
   switch (claims.code) {
     case "permission_denied":
       if (command === "getDeviceStatus") {
@@ -445,15 +608,15 @@ function relayerErrorId(body: unknown): unknown {
   return isRecord(body) && isRecord(body["error"]) ? body["error"]["id"] : undefined;
 }
 
-/** The relayer wraps the FF1's reply as `{ok}` or `{message: {ok}}`. */
-function relayerOk(value: unknown): boolean | undefined {
+/** The FF1's reply to a display request is `{ok}` or `{message: {ok}}`, through the relayer and in a sealed reply alike. */
+function replyOk(value: unknown): boolean | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
   if (typeof value["ok"] === "boolean") {
     return value["ok"];
   }
-  return "message" in value ? relayerOk(value["message"]) : undefined;
+  return "message" in value ? replyOk(value["message"]) : undefined;
 }
 
 /**
@@ -480,7 +643,13 @@ async function castWithRelayerSession(
   }
   const castUrl = new URL("/api/cast", new URL(relayerBaseUrl).toString().replace(/\/$/, ""));
   const fetcher = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
-  const req = { intent: { action: "now_display" }, dp1_call: options.playlist };
+  const req = plainRequest(options.playlist);
+  const castBody = JSON.stringify({ command: "displayPlaylist", request: req });
+  if (!fitsLegacyRelayerFrame(castBody)) {
+    // FF OS 2.0.x would read past its frame bound, reconnect, and never
+    // answer: the visitor would wait out the deadline for nothing.
+    throw new DisplayError("the playlist is too large for this Art Computer; updating it may help", "playlist_too_large");
+  }
   // One deadline, as for a grant's cast, over the request, its retry and the
   // body read. Each step races it, so a fetch that ignores the abort signal
   // still cannot hold the cast past it.
@@ -499,7 +668,7 @@ async function castWithRelayerSession(
   const init: RequestInit = {
     method: "POST",
     headers: { authorization: `Bearer ${stored.token}`, "content-type": "application/json" },
-    body: JSON.stringify({ command: "displayPlaylist", request: req }),
+    body: castBody,
     signal: controller.signal
   };
   let response: Response;
@@ -548,7 +717,7 @@ async function castWithRelayerSession(
   if (!response.ok) {
     throw new DisplayError(`display request failed: ${String(response.status)}`, "display_failed");
   }
-  if (relayerOk(body) === false) {
+  if (replyOk(body) === false) {
     throw new DisplayError("FF1 rejected display request", "display_rejected");
   }
 }

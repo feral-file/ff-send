@@ -270,6 +270,10 @@ apart.
   with the grant past its `expiresAt`, the library throws a `DisplayError` with
   code `session_rejected` and deletes the grant; the wrapped button then
   re-pairs on the next click. Custom integrations should prompt to pair again.
+- A playlist of 16 KiB or more is sent compressed where the FF1 accepts that,
+  after one status read whose answer is kept on the grant; one over the FF1's
+  advertised limits fails with `playlist_too_large` before it is sent. See
+  "Large playlists" in the library README.
 - On a cast some channel peer answers with an unverified `unknown_controller`
   or `bad_envelope` and nothing verified arrives, the library throws
   `device_unrecognized` and **keeps** the grant: anyone on the public channel
@@ -295,6 +299,7 @@ codes will not. `pairingErrorMessage(error)` maps them to user-facing text.
 | `device_unrecognized` | The FF1 answered that it does not know this grant, but unverified; or the legacy relayer has no FF1 for a session (`400`, error id `1003`: the FF1 updated, or it is off). The pairing is kept; the wrapped button offers "Pair again?", custom integrations ask the visitor before clearing. |
 | `pairing_canceled` | User closed the pairing dialog, or your `signal` aborted. |
 | `display_rejected` | The FF1 verified the request and refused it (`permission_denied`, or the player failed). |
+| `playlist_too_large` | The playlist is larger than this Art Computer can take: over the item count or size it advertises, too large for any request form it accepts, or refused by its player for its size. Refused before sending wherever that is known in advance. See "Large playlists" in the library README. |
 | `display_failed` | This page's pairing was replaced by another tab's (reload and try again), the FF1 is offline (no peer on its relay channel), the relay refused the connection (its per-address cap: more than 6 tabs casting at once from one network answer "Too many casts at once…"), no verified reply arrived before the deadline, the relay dropped the connection after the send, or the FF1 reported a replayed request. Nothing is resent automatically: the visitor tries again. |
 
 ## Network endpoints

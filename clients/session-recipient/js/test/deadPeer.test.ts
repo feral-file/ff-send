@@ -4,7 +4,7 @@ import type { DisplayGrantSession } from "../src/client.js";
 import { FakeFF1, type Jwk } from "./control-device.js";
 import { fakeRelay, type FakePeer } from "./fakeRelay.js";
 import { fixtureDevice } from "./fixtures.js";
-import { deviceOnRelay, resetIndexedDb, seedGrant } from "./grants.js";
+import { deviceOnRelay, plainOnlyCapabilities, resetIndexedDb, seedGrant } from "./grants.js";
 
 /**
  * The relay keeps listing an FF1's old connection for up to 90 s after the
@@ -27,8 +27,9 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "location");
 });
 
+/** Plain casts only, so a chunked playlist is the cast alone, with no status read before it. */
 async function seeded(): Promise<Record<string, Jwk>> {
-  const { record, sig } = await seedGrant(testOrigin);
+  const { record, sig } = await seedGrant(testOrigin, { capabilities: plainOnlyCapabilities() });
   session.ctl = record.ctl;
   return { [record.ctl]: sig };
 }

@@ -24,7 +24,13 @@ export type DisplayErrorCode =
   /** IndexedDB (or, for a relayer session, `localStorage`) is unavailable, so the pairing cannot be kept. */
   | "storage_unavailable"
   /** The FF1 holds as many paired sites as it allows; the owner removes one first. */
-  | "too_many_sites";
+  | "too_many_sites"
+  /**
+   * The playlist is larger than this Art Computer can take: over the sizes
+   * it advertises, too large to send to it, or refused by its player for
+   * its size. Refused before sending wherever that is known in advance.
+   */
+  | "playlist_too_large";
 
 export class DisplayError extends Error {
   readonly code: DisplayErrorCode | undefined;
