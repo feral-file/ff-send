@@ -1063,6 +1063,14 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     expect(relay.ff1.seen[2]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: series });
   });
 
+  it("keeps the cached limits when the read before a refusal cannot tell, and refuses locally", async () => {
+    const { grants } = await seeded({ capabilities: { features: ["dp1_call_gz"], limits: { playlistBytes: 30_000 }, readAt: new Date().toISOString() } });
+    const relay = largeCastDevice(grants, () => ({ ok: false, code: "command_failed", res: { ok: false, error: "rate_limited", command: "getDeviceStatus", message: "rate limited" } }));
+    const error = (await captureError(displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory }))) as DisplayError;
+    expect(error.code).toBe("playlist_too_large");
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus"]);
+  });
+
   it("does not call a refusal too large after a status read that failed", async () => {
     const { grants } = await seeded();
     const manyItems = { ...playlist, items: Array.from({ length: 4097 }, (_, index) => ({ id: String(index) })) };
@@ -1091,6 +1099,12 @@ describe("displayDp1Playlist with a relayer session: the FF1's frame", () => {
     const fetchImpl = relayerAnswer(200, { message: { ok: false, error: "Player is not ready" } });
     const error = (await captureError(displayDp1Playlist({ session: relayerSession, playlist, relayerBaseUrl: "https://relayer.example", fetchImpl }))) as DisplayError;
     expect(error.code).toBe("display_failed");
+  });
+
+  it.each(["playlistInvalid", "sourceUnreachable", "contentBlocked"])("keeps feral-controld's nested %s refusal a refusal, not a failure to retry", async (verdict) => {
+    const fetchImpl = relayerAnswer(200, { message: { ok: false, error: verdict, command: "displayPlaylist", message: "refused" } });
+    const error = (await captureError(displayDp1Playlist({ session: relayerSession, playlist, relayerBaseUrl: "https://relayer.example", fetchImpl }))) as DisplayError;
+    expect(error.code).toBe("display_rejected");
   });
 
   it("refuses a playlist over the 4 MiB frame of FF OS 2.0.x before posting it", async () => {

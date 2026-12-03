@@ -363,8 +363,13 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
   let known = measured.bytes >= compressFromBytes ? await knownCapabilities(options, session, stillWanted) : undefined;
   let plan = await planCast(measured, known?.capabilities);
   if (plan.kind === "too_large" && known?.cached === true) {
-    known = await readCapabilitiesFresh(options, session, stillWanted);
-    plan = await planCast(measured, known.capabilities);
+    // A re-read that cannot tell leaves the cached values standing: the FF1
+    // did advertise them, and they still say what it last played.
+    const fresh = await readCapabilitiesFresh(options, session, stillWanted);
+    if (fresh.capabilities !== undefined) {
+      known = fresh;
+      plan = await planCast(measured, known.capabilities);
+    }
   }
   if (plan.kind === "too_large") {
     // Too large only for the plain form, because the read that would have
@@ -417,7 +422,7 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
 
 /**
  * An FF1's answer to a display request that is not a verdict on the
- * playlist: a nested `error` other than `contentBlocked` means the player
+ * playlist: a nested `error` other than a verdict (below) means the player
  * could not be reached or its result is unknown, and a retry can succeed. A
  * refusal of the playlist itself has no `error` key. This is the web
  * player's contract, which the native player keeps
@@ -425,8 +430,15 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
  */
 function playerUnavailable(res: unknown): boolean {
   const message = isRecord(res) ? res["message"] : undefined;
-  return isRecord(message) && typeof message["error"] === "string" && message["error"] !== "contentBlocked";
+  return isRecord(message) && typeof message["error"] === "string" && !verdictErrors.has(message["error"]);
 }
+
+/**
+ * Nested `error` values that are a verdict on the playlist, not a passing
+ * failure: the content policy's, and feral-controld's own refusals, which the
+ * relayer path nests the same way (`mediator.go`).
+ */
+const verdictErrors = new Set(["contentBlocked", "playlistInvalid", "sourceUnreachable"]);
 
 /**
  * What is known of the FF1's cast forms. `capabilities` is absent when a read
@@ -480,8 +492,9 @@ function capabilitiesHold(cached: StoredCapabilities, now: number): boolean {
  * the grant. The read only decides how the playlist is sent, so it never
  * stops a cast that could go plain:
  *
- * - FF OS that does not let a display grant read status (3.0.x:
- *   `permission_denied`) has none; that is kept for a day.
+ * - FF OS that does not let a display grant read status (3.0.0:
+ *   `permission_denied`) has none; that is kept for a day, as is a reply
+ *   that lists none (3.0.1 answers with `screenRotation` only).
  * - A read with no verified reply, or refused any other way, leaves them
  *   unknown and kept nowhere: the cast goes plain. That includes
  *   `command_failed`, which is how the FF1's storm gate refuses a status

@@ -232,7 +232,7 @@ A display grant sends a playlist in whichever form the Art Computer takes
 
 The status read costs one round trip on the first large cast, with a
 deadline of at most 10 s. It never stops a cast that could go plain: firmware
-that does not answer it (FF OS 3.0.x) gets plain casts, as before 0.7.0, and
+that does not answer it (FF OS 3.0.0) or lists no compression (3.0.1) gets plain casts, as before 0.7.0, and
 a read that gets no answer, or is refused for a passing reason, sends that
 cast plain and is tried again on the next one. A playlist that fits only
 compressed cannot go plain, so then the cast fails with the read's own error
