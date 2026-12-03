@@ -474,19 +474,20 @@ function capabilitiesHold(cached: StoredCapabilities, now: number): boolean {
   return Number.isFinite(readAt) && readAt <= now && now - readAt < noCompressionRecheckMs;
 }
 
-/** Verified refusals of the status read that say this firmware does not answer it: kept, so it is not asked again for a day. */
-const statusUnsupportedCodes = new Set(["permission_denied", "command_failed", "invalid_request"]);
 
 /**
  * Reads the FF1's capabilities with one `getDeviceStatus` and caches them on
  * the grant. The read only decides how the playlist is sent, so it never
  * stops a cast that could go plain:
  *
- * - FF OS that does not answer it (3.0.x: `permission_denied`) has none; that
- *   is kept.
- * - A read with no verified reply, or refused for a passing reason
- *   (`rate_limited`, `internal_error`, `replay`), leaves them unknown, kept
- *   nowhere: the cast goes plain. A status read changes nothing on the FF1,
+ * - FF OS that does not let a display grant read status (3.0.x:
+ *   `permission_denied`) has none; that is kept for a day.
+ * - A read with no verified reply, or refused any other way, leaves them
+ *   unknown and kept nowhere: the cast goes plain. That includes
+ *   `command_failed`, which is how the FF1's storm gate refuses a status
+ *   read when the budget all display grants share is spent
+ *   (`res.error: "rate_limited"`), as well as `rate_limited`,
+ *   `internal_error` and `replay`. A status read changes nothing on the FF1,
  *   so the cast after it is never a second copy of anything. After `replay`
  *   the counter jumps first (§14.4), as for any request.
  * - What would stop the cast too stops it here: no grant, a grant the FF1
@@ -510,7 +511,7 @@ async function readCapabilitiesFresh(options: DisplayDp1PlaylistOptions, session
     await cacheCapabilities(reply, capabilities);
     return { capabilities, cached: false };
   }
-  if (statusUnsupportedCodes.has(claims.code ?? "")) {
+  if (claims.code === "permission_denied") {
     const capabilities: DeviceCapabilities = { features: [] };
     await cacheCapabilities(reply, capabilities);
     return { capabilities, cached: false };

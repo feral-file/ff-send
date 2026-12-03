@@ -948,6 +948,20 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     expect((await readStoredDisplayGrant(testOrigin))?.capabilities).toBeUndefined();
   });
 
+  it("treats the storm gate's refusal of a status read as passing: keeps nothing, and reports it for a playlist that fits only compressed", async () => {
+    const { grants } = await seeded();
+    const stormed = (): FakeAnswer => ({ ok: false, code: "command_failed", res: { ok: false, error: "rate_limited", command: "getDeviceStatus", message: "storm protection: rate limited" } });
+    const relay = largeCastDevice(grants, stormed);
+    await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    expect(relay.ff1.seen[1]?.["req"]).toHaveProperty("dp1_call");
+    expect((await readStoredDisplayGrant(testOrigin))?.capabilities).toBeUndefined();
+
+    const onlyCompressed = { ...playlist, items: Array.from({ length: 20_000 }, (_, index) => ({ id: String(index), source: `https://art.example/${String(index)}/${"x".repeat(100)}` })) };
+    const error = (await captureError(displayDp1Playlist({ session, playlist: onlyCompressed, socketFactory: relay.socketFactory }))) as DisplayError;
+    expect(error.code).toBe("display_failed");
+  });
+
   it("jumps the counter past a replayed status read, then casts on a fresh one", async () => {
     const { grants } = await seeded();
     const relay = largeCastDevice(grants, () => ({ ok: false, code: "replay" }));
