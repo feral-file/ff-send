@@ -8,7 +8,7 @@ npm i @feralfile/display
 
 With a bundler, import the package entry. Without one, import the self-contained
 bundle the package ships as `dist/display.js`: copy it next to your pages, or load
-it from a CDN (`https://cdn.jsdelivr.net/npm/@feralfile/display@0.6.2/dist/display.js`;
+it from a CDN (`https://cdn.jsdelivr.net/npm/@feralfile/display@0.7.0/dist/display.js`;
 `unpkg.com` serves the same file for the bare package URL; `esm.sh` bundles the
 package entry on the fly instead). `dist/index.js` imports
 `jose` and `qrcode-generator` by bare specifier, so a browser given it directly
@@ -258,7 +258,7 @@ time, in a fixed order:
    connection), once more on the device-ID channel,
    `/v2/channels/<deviceId>/connections`, where FF OS from before the keyed
    channel listens. The second attempt is a fresh envelope under the next
-   counter (a self-revoke keeps its one counter) and runs within what is left of the same `timeoutMs`.
+   counter (a self-revoke keeps its one counter) and runs within what is left of the same `timeoutMs`, when at least 250 ms of it is left.
 
 There is no fallback after anything else. A request that may have reached a
 peer, timed out, or got an answer is never sent on the other channel, since

@@ -63,7 +63,7 @@ receives the playlist over HTTPS and forwards it to the FF1.
   [release](https://github.com/feral-file/ff-send/releases/latest) as `display.js`):
   host it next to your pages and
   `import { mountDisplayOnArtComputerButton } from "./display.js"`, or import it
-  straight from a CDN, `https://cdn.jsdelivr.net/npm/@feralfile/display@0.6.2/dist/display.js`
+  straight from a CDN, `https://cdn.jsdelivr.net/npm/@feralfile/display@0.7.0/dist/display.js`
   (`https://unpkg.com/@feralfile/display` serves the same file; `esm.sh`
   instead bundles the package entry on the fly, which also works). The
   package entry, `dist/index.js`, imports its dependencies (`jose`,
@@ -352,7 +352,7 @@ uses the hosted broker by default, so no local server is needed.
 
 ## Status
 
-This guide documents `@feralfile/display` 0.6.2. 0.5.0 was the library's
+This guide documents `@feralfile/display` 0.7.0. 0.5.0 was the library's
 first release under its new name; through 0.4.0 it was `@feralfile/play`.
 Moving from `@feralfile/play` 0.4 means changing the package name and import
 specifier and taking the 0.5 changes below, less what 0.6 brings back. The `Play` names
@@ -400,19 +400,19 @@ breaking 0.x release:
 
 Which library works with which Art Computer:
 
-0.4 is `@feralfile/play`; 0.5 and 0.6 are `@feralfile/display`.
+0.4 is `@feralfile/play`; 0.5 and later are `@feralfile/display`.
 
 | Art Computer | Library | Result |
 | :-- | :-- | :-- |
 | FF OS without display grants | 0.4 | relayer session |
 | FF OS without display grants | 0.5 | `device_unsupported` (the device mints a session, which 0.5 discards; the row stays under Paired sites until it expires or is removed) |
-| FF OS without display grants | 0.6 | relayer session, cast through the legacy relayer |
+| FF OS without display grants | 0.6, 0.7 | relayer session, cast through the legacy relayer |
 | FF OS with display grants | 0.4 | broken: the legacy relayer has no device on the session's channel |
-| FF OS with display grants | 0.5, 0.6 | display grant, cast over relay v2 |
-| FF OS with display grants, after an update from older FF OS, with a 0.4 session stored | 0.6 | the cast gets `device_unrecognized` ("Pair again?"); pairing again yields a grant |
-| FF OS with display grants, not yet secured (no owner) | 0.5, 0.6 | existing grants keep casting; a new pairing does not complete (no owner can approve it) until the owner secures the FF1 in the app |
+| FF OS with display grants | 0.5, 0.6, 0.7 | display grant, cast over relay v2; 0.7 sends large playlists compressed where the FF1 accepts that |
+| FF OS with display grants, after an update from older FF OS, with a 0.4 session stored | 0.6, 0.7 | the cast gets `device_unrecognized` ("Pair again?"); pairing again yields a grant |
+| FF OS with display grants, not yet secured (no owner) | 0.5, 0.6, 0.7 | existing grants keep casting; a new pairing does not complete (no owner can approve it) until the owner secures the FF1 in the app |
 
-Use 0.6: it works with every Art Computer in the field. One honest caveat
+Use 0.7: it works with every Art Computer in the field, as 0.6 does, and sends large playlists to the ones that accept them compressed. One honest caveat
 while this is pre-1.0: expect API change between 0.x versions. A display grant
 or a relayer session authorizes the display/cast path only — that is by
 design, and the scope will stay narrow.

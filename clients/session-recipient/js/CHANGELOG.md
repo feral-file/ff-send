@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - **Large playlists: compressed casts and the Art Computer's limits**
   (feral-file/feral-file#3597). A display grant's playlist of 16 KiB or more
@@ -31,6 +31,11 @@
   listed `dp1_call_gz` refuses the value (it inflates less than it said, as
   just after a reboot), its status is read again and the playlist sent once
   more in the form that read allows.
+- **The device-ID fallback needs 250 ms left.** A keyed attempt that used
+  up its deadline could leave a millisecond on the clock (its timer can fire
+  just before `Date.now()` reaches the deadline), and the fallback was then
+  tried with no time to connect. It is now tried only with at least 250 ms
+  left.
 - **The default deadline follows the request as sent**, so a compressed
   playlist is not given the time its plain form would need. `timeoutMs` is
   the deadline of each round trip; the status read takes at most 10 s.
