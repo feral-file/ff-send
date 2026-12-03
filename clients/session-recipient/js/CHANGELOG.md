@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - **Large playlists: compressed casts and the Art Computer's limits**
   (feral-file/feral-file#3597). A display grant's playlist of 16 KiB or more
