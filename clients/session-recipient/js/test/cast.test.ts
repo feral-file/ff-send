@@ -6,7 +6,7 @@ import { installLocalStorage, uninstallLocalStorage } from "./localStorage.js";
 import { thumbprint } from "../src/control/jwk.js";
 import type { SocketFactory } from "../src/control/relay-client.js";
 import type { DisplayError } from "../src/errors.js";
-import { readStoredDisplayGrant, replaceStoredDisplayGrant, type StoredDisplayGrant } from "../src/grantStore.js";
+import { readStoredDisplayGrant, replaceStoredDisplayGrant, type StoredCapabilities, type StoredDisplayGrant } from "../src/grantStore.js";
 import { FakeFF1, type FakeAnswer, type Jwk } from "./control-device.js";
 import { captureError, requestUrl } from "./fakeBroker.js";
 import { fakeRelay, type FakePeer, type FakeSocket } from "./fakeRelay.js";
@@ -906,12 +906,72 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     expect(relay.ff1.seen.map((claims) => claims["cmd"]).slice(3)).toEqual(["getDeviceStatus", "displayPlaylist"]);
   });
 
-  it("does not cast when the status read goes unanswered", async () => {
+  it("does not cast when a channel peer answers the status read that the FF1 does not know this pairing", async () => {
     const { grants } = await seeded();
     const relay = largeCastDevice(grants, () => ({ publicCode: "bad_envelope" }));
     const error = (await captureError(displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory, timeoutMs: 300 }))) as DisplayError;
     expect(error.code).toBe("device_unrecognized");
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus"]);
+  });
+
+  it("casts plain when the status read gets no answer, and asks again next time", async () => {
+    const { grants } = await seeded();
+    const ff1 = new FakeFF1(fixtureDevice(), grants);
+    let answerStatus = false;
+    const relay = fakeRelay({
+      peers: [
+        {
+          id: "conn_ff1",
+          respond: (message) => {
+            const answer = ff1.handle(message);
+            return ff1.seen.at(-1)?.["cmd"] === "getDeviceStatus" && !answerStatus ? undefined : answer;
+          }
+        }
+      ]
+    });
+    await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory, timeoutMs: 300 });
+    expect(ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    expect(ff1.seen[1]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: series });
+    expect((await readStoredDisplayGrant(testOrigin))?.capabilities).toBeUndefined();
+
+    answerStatus = true;
+    await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory, timeoutMs: 300 });
+    expect(ff1.seen.map((claims) => claims["cmd"]).slice(2)).toEqual(["getDeviceStatus", "displayPlaylist"]);
+  });
+
+  it("casts plain when the FF1 refuses the status read for a passing reason, and keeps nothing", async () => {
+    const { grants } = await seeded();
+    const relay = largeCastDevice(grants, () => ({ ok: false, code: "rate_limited" }));
+    await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    expect(relay.ff1.seen[1]?.["req"]).toHaveProperty("dp1_call");
+    expect((await readStoredDisplayGrant(testOrigin))?.capabilities).toBeUndefined();
+  });
+
+  it("jumps the counter past a replayed status read, then casts on a fresh one", async () => {
+    const { grants } = await seeded();
+    const relay = largeCastDevice(grants, () => ({ ok: false, code: "replay" }));
+    await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    expect(relay.ff1.seen[0]?.["ctr"]).toBe(1);
+    expect(relay.ff1.seen[1]?.["ctr"]).toBe(1 + 1024 + 1);
+  });
+
+  it("deletes the grant and does not cast when the status read finds it revoked", async () => {
+    const { grants } = await seeded();
+    const relay = largeCastDevice(grants, () => ({ ok: false, code: "access_revoked" }));
+    const error = (await captureError(displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory }))) as DisplayError;
+    expect(error.code).toBe("session_rejected");
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus"]);
+    expect(await readStoredDisplayGrant(testOrigin)).toBeUndefined();
+  });
+
+  it("reads the FF1 again instead of trusting a cached read in a shape this release did not write", async () => {
+    const { grants } = await seeded({ capabilities: { readAt: new Date().toISOString() } as unknown as StoredCapabilities });
+    const relay = largeCastDevice(grants, () => ({ ok: true, res: advertisesGz }));
+    await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    expect(inflated(relay.ff1.seen[1]?.["req"])).toEqual(series);
   });
 
   it("refuses a playlist over the FF1's advertised limits before sending it", async () => {

@@ -8,6 +8,7 @@ import {
   plainRequest,
   readCapabilities,
   refusedForSize,
+  utf8Bytes,
   type DeviceCapabilities
 } from "./castPlan.js";
 import type { DisplayGrantSession, EphemeralBrowserSession, RelayerSession } from "./client.js";
@@ -35,8 +36,9 @@ export type DisplayDp1PlaylistOptions = {
    * Deadline for each relay round trip, connecting included (for a relayer
    * session: the request, its one retry and reading the answer). Default
    * 30 s, plus about a second per 24 KB over 32 KB of the request as sent
-   * (compressed, where it is). A status read that decides how a playlist is
-   * sent takes at most 10 s of it.
+   * (compressed, where it is). A large playlist's status read, which
+   * decides how it is sent, has its own deadline: the smaller of this and
+   * 10 s.
    */
   timeoutMs?: number;
   /** Opens the relay WebSocket; defaults to the browser's `WebSocket`. */
@@ -85,7 +87,7 @@ const replayCounterJump = 1024;
  * compressed playlist gets the time its compressed form needs.
  */
 function castDeadline(req: Record<string, unknown>): number {
-  const size = JSON.stringify(req).length;
+  const size = utf8Bytes(JSON.stringify(req));
   return defaultTimeoutMs + (size > chunkSize ? Math.ceil(size / 24_000) * 1000 : 0);
 }
 
@@ -371,7 +373,7 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
     sendGrantCommand(session, "displayPlaylist", req, options.timeoutMs ?? castDeadline(req), options.socketFactory, stillWanted);
   let reply = await send(plan.req);
   if (plan.compressed && !reply.claims.ok && reply.claims.code === "permission_denied") {
-    const limits = known?.capabilities.limits;
+    const limits = known?.capabilities?.limits;
     await cacheCapabilities(reply, limits === undefined ? { features: [] } : { features: [], limits });
     const plain = plainRequest(measured.playlist);
     if (!fitsSealed(plain)) {
@@ -379,7 +381,7 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
     }
     reply = await send(plain);
   }
-  const limits = known?.capabilities.limits;
+  const limits = known?.capabilities?.limits;
   const tooLarge = (): DisplayError => new DisplayError("the Art Computer refused the playlist as too large", "playlist_too_large");
   if (!reply.claims.ok) {
     if (reply.claims.code === "command_failed" && playlistInvalid(reply.claims.res) && refusedForSize(measured, limits)) {
@@ -395,17 +397,33 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
   }
 }
 
-type KnownCapabilities = { capabilities: DeviceCapabilities; cached: boolean };
+/** What is known of the FF1's cast forms; `capabilities` absent when a read could not tell, and the cast goes plain. */
+type KnownCapabilities = { capabilities?: DeviceCapabilities; cached: boolean };
 
 /** The grant's cached capabilities while they hold, else a fresh read. */
 async function knownCapabilities(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void): Promise<KnownCapabilities> {
   const record = await readStoredDisplayGrant(currentOrigin());
-  const cached = record?.ctl === session.ctl ? record.capabilities : undefined;
+  const cached = record?.ctl === session.ctl ? storedCapabilities(record.capabilities) : undefined;
   if (cached !== undefined && capabilitiesHold(cached, Date.now())) {
     const capabilities: DeviceCapabilities = cached.limits === undefined ? { features: cached.features } : { features: cached.features, limits: cached.limits };
     return { capabilities, cached: true };
   }
   return readCapabilitiesFresh(options, session, stillWanted);
+}
+
+/**
+ * The cached read as this release writes it, or undefined: a record another
+ * release wrote in some other shape is read again rather than trusted.
+ */
+function storedCapabilities(value: unknown): StoredCapabilities | undefined {
+  if (!isRecord(value) || typeof value["readAt"] !== "string") {
+    return undefined;
+  }
+  const { features, limits } = readCapabilities(value);
+  if (!Array.isArray(value["features"])) {
+    return undefined;
+  }
+  return limits === undefined ? { features, readAt: value["readAt"] } : { features, limits, readAt: value["readAt"] };
 }
 
 /**
@@ -421,26 +439,54 @@ function capabilitiesHold(cached: StoredCapabilities, now: number): boolean {
   return Number.isFinite(readAt) && readAt <= now && now - readAt < noCompressionRecheckMs;
 }
 
+/** Verified refusals of the status read that say this firmware does not answer it: kept, so it is not asked again for a day. */
+const statusUnsupportedCodes = new Set(["permission_denied", "command_failed", "invalid_request"]);
+
 /**
  * Reads the FF1's capabilities with one `getDeviceStatus` and caches them on
- * the grant. A verified refusal of the read (FF OS 3.0.x answers
- * `permission_denied`) means none: the cast goes plain. A read that got no
- * verified reply, or one that says the grant is gone, throws as the cast
- * would.
+ * the grant. The read only decides how the playlist is sent, so it never
+ * stops a cast that could go plain:
+ *
+ * - FF OS that does not answer it (3.0.x: `permission_denied`) has none; that
+ *   is kept.
+ * - A read with no verified reply, or refused for a passing reason
+ *   (`rate_limited`, `internal_error`, `replay`), leaves them unknown, kept
+ *   nowhere: the cast goes plain. A status read changes nothing on the FF1,
+ *   so the cast after it is never a second copy of anything. After `replay`
+ *   the counter jumps first (§14.4), as for any request.
+ * - What would stop the cast too stops it here: no grant, a grant the FF1
+ *   revoked or let expire (deleted), a pairing another tab replaced, or an
+ *   unverified "unknown controller" from the channel.
  */
 async function readCapabilitiesFresh(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void): Promise<KnownCapabilities> {
   const timeoutMs = Math.min(options.timeoutMs ?? capabilitiesTimeoutMs, capabilitiesTimeoutMs);
-  const reply = await sendGrantCommand(session, "getDeviceStatus", {}, timeoutMs, options.socketFactory, stillWanted);
-  let capabilities: DeviceCapabilities;
-  if (reply.claims.ok) {
-    capabilities = readCapabilities(reply.claims.res);
-  } else if (reply.claims.code === "permission_denied" || reply.claims.code === "command_failed" || reply.claims.code === "invalid_request") {
-    capabilities = { features: [] };
-  } else {
+  let reply: GrantReply;
+  try {
+    reply = await sendGrantCommand(session, "getDeviceStatus", {}, timeoutMs, options.socketFactory, stillWanted);
+  } catch (error) {
+    if (error instanceof UnansweredError) {
+      return { cached: false };
+    }
+    throw error;
+  }
+  const { claims } = reply;
+  if (claims.ok) {
+    const capabilities = readCapabilities(claims.res);
+    await cacheCapabilities(reply, capabilities);
+    return { capabilities, cached: false };
+  }
+  if (statusUnsupportedCodes.has(claims.code ?? "")) {
+    const capabilities: DeviceCapabilities = { features: [] };
+    await cacheCapabilities(reply, capabilities);
+    return { capabilities, cached: false };
+  }
+  if (claims.code === "access_revoked" || claims.code === "expired") {
     return refuse(reply, "getDeviceStatus");
   }
-  await cacheCapabilities(reply, capabilities);
-  return { capabilities, cached: false };
+  if (claims.code === "replay") {
+    await reserveCounter(reply.origin, replayCounterJump, reply.record.ctl);
+  }
+  return { cached: false };
 }
 
 /** Best effort: a cache that cannot be written costs one more status read next time. */
