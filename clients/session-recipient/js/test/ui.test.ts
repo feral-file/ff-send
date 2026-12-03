@@ -298,6 +298,7 @@ describe("pairing dialog copy", () => {
     expect(pairingErrorMessage(new DisplayError(tooManyCastsMessage, "display_failed"))).toBe(tooManyCastsMessage);
     expect(pairingErrorMessage(new DisplayError(pairingReplacedMessage, "display_failed"))).toBe(pairingReplacedMessage);
     expect(pairingErrorMessage(new DisplayError("refused", "display_rejected"))).toContain("refused");
+    expect(pairingErrorMessage(new DisplayError("too large", "playlist_too_large"))).toBe("This playlist is too large for your Art Computer.");
     expect(pairingErrorMessage(new Error("channel create failed: 429"))).toBe("channel create failed: 429");
   });
 });

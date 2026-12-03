@@ -200,6 +200,8 @@ export function pairingErrorMessage(error: unknown): string {
           : "Could not reach your Art Computer. Check that it is online and try again.";
       case "display_rejected":
         return "Your Art Computer refused the playlist.";
+      case "playlist_too_large":
+        return "This playlist is too large for your Art Computer.";
       default:
         break;
     }

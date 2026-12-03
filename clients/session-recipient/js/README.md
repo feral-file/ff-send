@@ -198,6 +198,52 @@ from a verified relay v2 reply. It returns `landscape`, `portrait`,
 `landscapeReverse`, or `portraitReverse`. A legacy relayer session or FF OS
 that refuses the query raises `device_unsupported`.
 
+## Large playlists
+
+A display grant sends a playlist in whichever form the Art Computer takes
+(feral-file/feral-file#3597; FF1 control protocol v1 §10, §11):
+
+- **Playlists under 16 KiB** go plain (`dp1_call`), with nothing read first.
+- **Larger ones** are planned from what the Art Computer advertises in its
+  `getDeviceStatus` reply: `features` (the request forms it accepts) and
+  `limits` (the item count and size it plays). The answer is kept on the
+  stored grant. A read that found compression is kept until the site pairs
+  again; one that found none is asked again after a day.
+- **Too large for it:** a playlist over the advertised `limits`, or one that
+  no form fits in the 4 MiB sealed request, fails with `playlist_too_large`
+  before anything is sent. A refusal on a kept answer is checked with a fresh
+  read first, since the Art Computer may have been updated since.
+- **Compressed** (`dp1_call_gz`: gzip, standard base64) when the Art Computer
+  lists the feature, the browser has `CompressionStream` (Chrome 80, Firefox
+  113, Safari 16.4), the playlist is within the advertised `inlineBytes`, and
+  the compressed form is shorter. A series of thousands of works compresses
+  about 13 times. Otherwise **plain**.
+- **If the Art Computer refuses the compressed form** it advertised, the
+  library stops compressing for it and sends the playlist once more, plain,
+  in a new request.
+- **If the Art Computer refuses the compressed value** (it inflates less
+  than it said, as just after a reboot), it is read again and the playlist
+  sent once more in the form that read allows.
+- **If its player refuses the playlist**, the cast fails with
+  `playlist_too_large` when the playlist is past the sizes a status read
+  reported (or past 4,096 works or 1 MiB, when the read found firmware that
+  advertises none), and `display_rejected` otherwise. A player that could not
+  take the playlist at that moment is `display_failed`, worth a retry.
+
+The status read costs one round trip on the first large cast, with a
+deadline of at most 10 s. It never stops a cast that could go plain: firmware
+that does not answer it (FF OS 3.0.0) or lists no compression (3.0.1) gets plain casts, as before 0.7.0, and
+a read that gets no answer, or is refused for a passing reason, sends that
+cast plain and is tried again on the next one. A playlist that fits only
+compressed cannot go plain, so then the cast fails with the read's own error
+(`display_failed`), not `playlist_too_large`. Only what would stop the cast
+anyway stops it there: a revoked or expired grant, a pairing another tab
+replaced, or a channel answer that the Art Computer does not know this site. A
+relayer session (FF OS 2.0.x) always sends plain, and a playlist over that
+firmware's 4 MiB frame fails with `playlist_too_large` instead of pairing and
+then timing out. A display grant cannot send a playlist by URL: it may only
+send the document itself (§5.7).
+
 ## Relay channels
 
 A display grant's request (`displayDp1Playlist`, `getDeviceStatus`, the

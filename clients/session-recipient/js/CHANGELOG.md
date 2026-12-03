@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- **Large playlists: compressed casts and the Art Computer's limits**
+  (feral-file/feral-file#3597). A display grant's playlist of 16 KiB or more
+  is sent gzip-compressed (`dp1_call_gz`, FF1 control protocol v1 §10) when
+  the Art Computer lists the feature in its `getDeviceStatus` reply, which
+  the library now reads once and keeps on the stored grant (new optional
+  `capabilities` member, which older releases ignore and keep). A series of
+  thousands of works that was over the 4 MiB sealed request now fits. A
+  playlist over the Art Computer's advertised `limits`, or too large for any
+  form it takes, fails with the new error code `playlist_too_large` before
+  anything is sent, and a refusal of the compressed form is answered by one
+  plain resend. Browsers without `CompressionStream` and firmware that does
+  not advertise the feature get plain casts, as before. `pairingErrorMessage`
+  maps the new code to "This playlist is too large for your Art Computer."
+- **A relayer session refuses a playlist over FF OS 2.0.x's frame.** The
+  FF1 reads at most 4 MiB from the legacy relayer and drops a larger frame,
+  so the cast paired, sent and timed out. It now fails at once with
+  `playlist_too_large`, and nothing is posted.
+- **A player refusal inside a verified reply is a refusal.** FF OS with the
+  native player answers a refused playlist as `{"message":{"ok":false,…}}`;
+  a display grant's cast read only a top-level `ok` and reported success.
+  It now reads both, as a relayer session's cast already did, and fails with
+  `display_rejected` (or `playlist_too_large`, as above). On both paths a
+  nested `error` other than `contentBlocked` (the player could not be
+  reached, or its result is unknown) is `display_failed`, worth a retry, as
+  the FF1's reply contract says.
+- **A refused compressed value is read again.** When an Art Computer that
+  listed `dp1_call_gz` refuses the value (it inflates less than it said, as
+  just after a reboot), its status is read again and the playlist sent once
+  more in the form that read allows.
+- **The default deadline follows the request as sent**, so a compressed
+  playlist is not given the time its plain form would need. `timeoutMs` is
+  the deadline of each round trip; the status read takes at most 10 s.
+
 - **A display grant's request goes to the keyed relay channel first.** Each
   request (`displayDp1Playlist`, `getDeviceStatus`, the self-revoke in
   `unpairArtComputer`) now connects to

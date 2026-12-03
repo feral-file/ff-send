@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { parseProfile } from "../src/control/codec.js";
 import { exportPublicJwk, generateAgreementKeyPair, generateSigningKeyPair, thumbprint } from "../src/control/jwk.js";
-import { replaceStoredDisplayGrant, type StoredDisplayGrant } from "../src/grantStore.js";
+import { replaceStoredDisplayGrant, type StoredCapabilities, type StoredDisplayGrant } from "../src/grantStore.js";
 import { FakeFF1, type FakeAnswer, type Jwk } from "./control-device.js";
 import { relayV2Endpoint } from "./fakeBroker.js";
 import { type FakeRelayOptions, fakeRelay, type FakePeer } from "./fakeRelay.js";
@@ -43,6 +43,15 @@ export async function seedGrant(origin: string, overrides: Partial<StoredDisplay
   };
   await replaceStoredDisplayGrant(record);
   return { record, sig: sigPublic };
+}
+
+/**
+ * A cached read, made just now, of an FF1 that takes plain casts only: a
+ * grant seeded with it casts a large playlist plain, with no status read,
+ * as releases before 0.7.0 did.
+ */
+export function plainOnlyCapabilities(): StoredCapabilities {
+  return { features: [], readAt: new Date().toISOString() };
 }
 
 /**

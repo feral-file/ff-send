@@ -1,3 +1,4 @@
+import type { DeviceCapabilities } from "./castPlan.js";
 import type { DeviceProfile } from "./control/codec.js";
 import { thumbprint, type PublicJwk } from "./control/jwk.js";
 import { DisplayError } from "./errors.js";
@@ -24,7 +25,17 @@ export type StoredDisplayGrant = {
   /** Last request counter used; the next request takes `ctr + 1`. */
   ctr: number;
   storedAt: string;
+  /**
+   * What the paired FF1 last said about the cast forms and sizes it accepts
+   * (its `getDeviceStatus` reply), and when. Absent until the first read;
+   * a new pairing writes a record without it. Releases before 0.7.0 ignore
+   * it and keep it when they reserve a counter.
+   */
+  capabilities?: StoredCapabilities;
 };
+
+/** A cached capabilities read; `readAt` is an ISO time. */
+export type StoredCapabilities = DeviceCapabilities & { readAt: string };
 
 export const displayGrantDatabaseName = "ff-play";
 export const displayGrantStoreName = "displayGrants";
@@ -173,5 +184,20 @@ export function reserveCounter(origin: string, by = 1, ctl?: string): Promise<St
     const record: StoredDisplayGrant = { ...value, ctr: value.ctr + by };
     await request(store.put(record));
     return record;
+  });
+}
+
+/**
+ * Caches what the FF1 said about its cast forms on the origin's grant, in
+ * one `readwrite` transaction that keeps the record's counter: only on the
+ * grant of `ctl`, so a stale tab never writes onto another tab's pairing.
+ */
+export function storeCapabilities(origin: string, ctl: string, capabilities: StoredCapabilities): Promise<void> {
+  return withStore("readwrite", async (store) => {
+    const value: unknown = await request(store.get(origin));
+    if (!isStoredGrant(value) || value.ctl !== ctl) {
+      return;
+    }
+    await request(store.put({ ...value, capabilities }));
   });
 }
