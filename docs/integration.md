@@ -300,7 +300,7 @@ codes will not. `pairingErrorMessage(error)` maps them to user-facing text.
 | `pairing_canceled` | User closed the pairing dialog, or your `signal` aborted. |
 | `display_rejected` | The FF1 verified the request and refused it (`permission_denied`, or the player failed). |
 | `playlist_too_large` | The playlist is larger than this Art Computer can take: over the item count or size it advertises, too large for any request form it accepts, or refused by its player for its size. Refused before sending wherever that is known in advance. See "Large playlists" in the library README. |
-| `display_failed` | This page's pairing was replaced by another tab's (reload and try again), the FF1 is offline (no peer on its relay channel), the relay refused the connection (its per-address cap: more than 6 tabs casting at once from one network answer "Too many casts at once…"), no verified reply arrived before the deadline, the relay dropped the connection after the send, or the FF1 reported a replayed request. Nothing is resent automatically: the visitor tries again. |
+| `display_failed` | This page's pairing was replaced by another tab's (reload and try again), the FF1 is offline (no peer on its relay channel), the relay refused the connection (its per-address cap: more than 6 tabs casting at once from one network answer "Too many casts at once…"), no verified reply arrived before the deadline, the relay dropped the connection after the send, the FF1 reported a replayed request, or its player could not take the playlist at that moment (unavailable, or the outcome unknown). Nothing is resent automatically: the visitor tries again. |
 
 ## Network endpoints
 

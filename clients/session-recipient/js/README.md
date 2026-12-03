@@ -229,7 +229,9 @@ The status read costs one round trip on the first large cast, with a
 deadline of at most 10 s. It never stops a cast that could go plain: firmware
 that does not answer it (FF OS 3.0.x) gets plain casts, as before 0.7.0, and
 a read that gets no answer, or is refused for a passing reason, sends that
-cast plain and is tried again on the next one. Only what would stop the cast
+cast plain and is tried again on the next one. A playlist that fits only
+compressed cannot go plain, so then the cast fails with the read's own error
+(`display_failed`), not `playlist_too_large`. Only what would stop the cast
 anyway stops it there: a revoked or expired grant, a pairing another tab
 replaced, or a channel answer that the Art Computer does not know this site. A
 relayer session (FF OS 2.0.x) always sends plain, and a playlist over that

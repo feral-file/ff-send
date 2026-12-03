@@ -367,6 +367,13 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
     plan = await planCast(measured, known.capabilities);
   }
   if (plan.kind === "too_large") {
+    // Too large only for the plain form, because the read that would have
+    // allowed compression failed: report that failure, not a size the FF1
+    // may well take. An unanswered read stays an UnansweredError, so a page
+    // that was hidden sends again when the visitor returns.
+    if (known?.capabilities === undefined && known?.failure !== undefined) {
+      throw known.failure;
+    }
     throw new DisplayError(plan.message, "playlist_too_large");
   }
   const send = (req: Record<string, unknown>): Promise<GrantReply> =>
@@ -393,12 +400,31 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
     if (playlistInvalid(reply.claims.res) && refusedForSize(measured, limits)) {
       throw tooLarge();
     }
+    if (playerUnavailable(reply.claims.res)) {
+      throw new DisplayError("the Art Computer's player could not take the playlist; try again", "display_failed");
+    }
     throw new DisplayError("FF1 rejected display request", "display_rejected");
   }
 }
 
-/** What is known of the FF1's cast forms; `capabilities` absent when a read could not tell, and the cast goes plain. */
-type KnownCapabilities = { capabilities?: DeviceCapabilities; cached: boolean };
+/**
+ * feral-controld's native-player answer that is not a verdict on the
+ * playlist: a nested `error` other than `contentBlocked` means the player
+ * could not be reached or its result is unknown, and a retry can succeed
+ * (`playercontrol/native.go` `displayRefusal`, the contract phones parse).
+ * A refusal of the playlist itself has no `error` key.
+ */
+function playerUnavailable(res: unknown): boolean {
+  const message = isRecord(res) ? res["message"] : undefined;
+  return isRecord(message) && typeof message["error"] === "string" && message["error"] !== "contentBlocked";
+}
+
+/**
+ * What is known of the FF1's cast forms. `capabilities` is absent when a read
+ * could not tell, and the cast goes plain; `failure` is then why, the error
+ * to report if the playlist does not fit plain.
+ */
+type KnownCapabilities = { capabilities?: DeviceCapabilities; cached: boolean; failure?: Error };
 
 /** The grant's cached capabilities while they hold, else a fresh read. */
 async function knownCapabilities(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void): Promise<KnownCapabilities> {
@@ -465,7 +491,7 @@ async function readCapabilitiesFresh(options: DisplayDp1PlaylistOptions, session
     reply = await sendGrantCommand(session, "getDeviceStatus", {}, timeoutMs, options.socketFactory, stillWanted);
   } catch (error) {
     if (error instanceof UnansweredError) {
-      return { cached: false };
+      return { cached: false, failure: error };
     }
     throw error;
   }
@@ -485,8 +511,9 @@ async function readCapabilitiesFresh(options: DisplayDp1PlaylistOptions, session
   }
   if (claims.code === "replay") {
     await reserveCounter(reply.origin, replayCounterJump, reply.record.ctl);
+    return { cached: false, failure: new DisplayError("the FF1 reported a replayed request", "display_failed") };
   }
-  return { cached: false };
+  return { cached: false, failure: new DisplayError(`the FF1 refused the status request (${claims.code ?? "unknown"})`, "display_failed") };
 }
 
 /** Best effort: a cache that cannot be written costs one more status read next time. */

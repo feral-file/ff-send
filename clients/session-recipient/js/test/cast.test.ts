@@ -957,6 +957,22 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     expect(relay.ff1.seen[1]?.["ctr"]).toBe(1 + 1024 + 1);
   });
 
+  it("reports a failed status read, not too large, for a playlist that fits only compressed", async () => {
+    const { grants } = await seeded();
+    const onlyCompressed = { ...playlist, items: Array.from({ length: 20_000 }, (_, index) => ({ id: String(index), source: `https://art.example/${String(index)}/${"x".repeat(100)}` })) };
+    const silent = new FakeFF1(fixtureDevice(), grants);
+    const relay = fakeRelay({ peers: [{ id: "conn_ff1", respond: (message) => { silent.handle(message); return undefined; } }] });
+    const unanswered = (await captureError(displayDp1Playlist({ session, playlist: onlyCompressed, socketFactory: relay.socketFactory, timeoutMs: 300 }))) as DisplayError;
+    expect(unanswered.code).toBe("display_failed");
+    expect(silent.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus"]);
+
+    const limited = largeCastDevice(grants, () => ({ ok: false, code: "rate_limited" }));
+    const refused = (await captureError(displayDp1Playlist({ session, playlist: onlyCompressed, socketFactory: limited.socketFactory }))) as DisplayError;
+    expect(refused.code).toBe("display_failed");
+    expect(refused.message).toMatch(/rate_limited/);
+    expect(limited.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus"]);
+  });
+
   it("deletes the grant and does not cast when the status read finds it revoked", async () => {
     const { grants } = await seeded();
     const relay = largeCastDevice(grants, () => ({ ok: false, code: "access_revoked" }));
@@ -997,6 +1013,16 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     const relay = deviceOnRelay(grants, () => ({ ok: true, res: { message: { ok: false, code: "playlist_invalid" } } }));
     const error = (await captureError(displayDp1Playlist({ session, playlist, socketFactory: relay.socketFactory }))) as DisplayError;
     expect(error.code).toBe("display_rejected");
+  });
+
+  it("reads a native player that could not take the playlist as a failure to retry, and a content block as a refusal", async () => {
+    const { grants } = await seeded();
+    const unavailable = deviceOnRelay(grants, () => ({ ok: true, res: { message: { ok: false, code: "unavailable", error: "Native player is unavailable" } } }));
+    const failed = (await captureError(displayDp1Playlist({ session, playlist, socketFactory: unavailable.socketFactory }))) as DisplayError;
+    expect(failed.code).toBe("display_failed");
+    const blocked = deviceOnRelay(grants, () => ({ ok: true, res: { message: { ok: false, code: "content_blocked", error: "contentBlocked" } } }));
+    const rejected = (await captureError(displayDp1Playlist({ session, playlist, socketFactory: blocked.socketFactory }))) as DisplayError;
+    expect(rejected.code).toBe("display_rejected");
   });
 
   it("reads the player's refusal of a playlist past the unadvertised caps as too large", async () => {
