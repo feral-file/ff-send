@@ -387,18 +387,26 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
       throw new DisplayError(`the playlist is too large to send to this Art Computer without compression`, "playlist_too_large");
     }
     reply = await send(plain);
-  }
-  const limits = known?.capabilities?.limits;
-  const tooLarge = (): DisplayError => new DisplayError("the Art Computer refused the playlist as too large", "playlist_too_large");
-  if (!reply.claims.ok) {
-    if (reply.claims.code === "command_failed" && playlistInvalid(reply.claims.res) && refusedForSize(measured, limits)) {
-      throw tooLarge();
+  } else if (plan.compressed && !reply.claims.ok && reply.claims.code === "command_failed" && inlineGzipRefused(reply.claims.res)) {
+    // The FF1 took the form but not this value: it inflates less than the
+    // read said (a reboot before its player reported, or older firmware).
+    // A verified refusal is a known outcome, so read it again and send once
+    // more in whatever form that read allows.
+    known = await readCapabilitiesFresh(options, session, stillWanted);
+    const again = await planCast(measured, known.capabilities);
+    if (again.kind === "too_large") {
+      throw known.capabilities === undefined && known.failure !== undefined ? known.failure : new DisplayError(again.message, "playlist_too_large");
     }
+    reply = await send(again.req);
+  }
+  if (!reply.claims.ok) {
     return refuse(reply, "displayPlaylist");
   }
   if (replyOk(reply.claims.res) === false) {
-    if (playlistInvalid(reply.claims.res) && refusedForSize(measured, limits)) {
-      throw tooLarge();
+    // Judged by size only against sizes a read reported: after a failed
+    // read, a refusal of a large playlist may be about anything else.
+    if (known?.capabilities !== undefined && playlistInvalid(reply.claims.res) && refusedForSize(measured, known.capabilities.limits)) {
+      throw new DisplayError("the Art Computer refused the playlist as too large", "playlist_too_large");
     }
     if (playerUnavailable(reply.claims.res)) {
       throw new DisplayError("the Art Computer's player could not take the playlist; try again", "display_failed");
@@ -408,11 +416,12 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
 }
 
 /**
- * feral-controld's native-player answer that is not a verdict on the
+ * An FF1's answer to a display request that is not a verdict on the
  * playlist: a nested `error` other than `contentBlocked` means the player
- * could not be reached or its result is unknown, and a retry can succeed
- * (`playercontrol/native.go` `displayRefusal`, the contract phones parse).
- * A refusal of the playlist itself has no `error` key.
+ * could not be reached or its result is unknown, and a retry can succeed. A
+ * refusal of the playlist itself has no `error` key. This is the web
+ * player's contract, which the native player keeps
+ * (`playercontrol/native.go` `displayRefusal`), so both paths read it.
  */
 function playerUnavailable(res: unknown): boolean {
   const message = isRecord(res) ? res["message"] : undefined;
@@ -525,10 +534,15 @@ async function cacheCapabilities({ origin, record }: GrantReply, capabilities: D
   }
 }
 
-/** A player's refusal of the document itself: `playlist_invalid` from the player, or `playlistInvalid` from feral-controld. */
+/** The native player's refusal of the document itself (`playercontrol/native.go` `displayRefusal`: no `error` key). */
 function playlistInvalid(res: unknown): boolean {
-  const body = isRecord(res) && isRecord(res["message"]) ? res["message"] : res;
-  return isRecord(body) && (body["code"] === "playlist_invalid" || body["error"] === "playlistInvalid");
+  const message = isRecord(res) ? res["message"] : undefined;
+  return isRecord(message) && message["code"] === "playlist_invalid";
+}
+
+/** feral-controld's refusal of a `dp1_call_gz` value (`dp1.ErrInlineGzip`, carried as `command_failed` `failed`). */
+function inlineGzipRefused(res: unknown): boolean {
+  return isRecord(res) && typeof res["message"] === "string" && res["message"].includes("invalid dp1_call_gz");
 }
 
 /** Reads the paired Art Computer's screen rotation over relay v2. */
@@ -791,6 +805,9 @@ async function castWithRelayerSession(
     throw new DisplayError(`display request failed: ${String(response.status)}`, "display_failed");
   }
   if (replyOk(body) === false) {
+    if (playerUnavailable(body)) {
+      throw new DisplayError("the Art Computer's player could not take the playlist; try again", "display_failed");
+    }
     throw new DisplayError("FF1 rejected display request", "display_rejected");
   }
 }

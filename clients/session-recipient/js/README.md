@@ -221,9 +221,14 @@ A display grant sends a playlist in whichever form the Art Computer takes
 - **If the Art Computer refuses the compressed form** it advertised, the
   library stops compressing for it and sends the playlist once more, plain,
   in a new request.
+- **If the Art Computer refuses the compressed value** (it inflates less
+  than it said, as just after a reboot), it is read again and the playlist
+  sent once more in the form that read allows.
 - **If its player refuses the playlist**, the cast fails with
-  `playlist_too_large` when the playlist is past the Art Computer's sizes and
-  `display_rejected` otherwise.
+  `playlist_too_large` when the playlist is past the sizes a status read
+  reported (or past 4,096 works or 1 MiB, when the read found firmware that
+  advertises none), and `display_rejected` otherwise. A player that could not
+  take the playlist at that moment is `display_failed`, worth a retry.
 
 The status read costs one round trip on the first large cast, with a
 deadline of at most 10 s. It never stops a cast that could go plain: firmware

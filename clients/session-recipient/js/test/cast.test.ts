@@ -1033,16 +1033,28 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     expect(error.code).toBe("playlist_too_large");
   });
 
-  it("reads feral-controld's playlistInvalid failure of a playlist over the FF1's limits as too large", async () => {
-    const { grants } = await seeded();
+  it("reads the FF1 again when it refuses the compressed value, and sends once more in the form that read allows", async () => {
+    const { grants } = await seeded({ capabilities: { ...advertisesGz, readAt: new Date().toISOString() } });
     const relay = largeCastDevice(
       grants,
-      () => ({ ok: true, res: { features: ["dp1_call_gz"] } }),
-      () => ({ ok: false, code: "command_failed", res: { ok: false, error: "playlistInvalid", command: "displayPlaylist", message: "dp1_call_gz: inflated document over the cap" } })
+      () => ({ ok: true, res: { features: ["dp1_call_gz"], limits: { playlistItems: 4096, playlistBytes: 1_048_576, inlineBytes: 30_000 } } }),
+      (req) =>
+        "dp1_call_gz" in req
+          ? { ok: false, code: "command_failed", res: { ok: false, error: "failed", command: "displayPlaylist", message: "invalid dp1_call_gz: document exceeds 30000 bytes" } }
+          : { ok: true, res: { ok: true } }
     );
-    const big = { ...playlist, items: Array.from({ length: 8000 }, (_, index) => ({ id: String(index), source: `https://art.example/${String(index)}/${"x".repeat(100)}` })) };
-    const error = (await captureError(displayDp1Playlist({ session, playlist: big, socketFactory: relay.socketFactory }))) as DisplayError;
-    expect(error.code).toBe("playlist_too_large");
+    await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["displayPlaylist", "getDeviceStatus", "displayPlaylist"]);
+    expect(relay.ff1.seen[0]?.["req"]).toHaveProperty("dp1_call_gz");
+    expect(relay.ff1.seen[2]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: series });
+  });
+
+  it("does not call a refusal too large after a status read that failed", async () => {
+    const { grants } = await seeded();
+    const manyItems = { ...playlist, items: Array.from({ length: 4097 }, (_, index) => ({ id: String(index) })) };
+    const relay = largeCastDevice(grants, () => ({ ok: false, code: "rate_limited" }), () => ({ ok: true, res: { message: { ok: false, code: "playlist_invalid" } } }));
+    const error = (await captureError(displayDp1Playlist({ session, playlist: manyItems, socketFactory: relay.socketFactory }))) as DisplayError;
+    expect(error.code).toBe("display_rejected");
   });
 
   it("keeps a schema refusal of a small playlist as display_rejected", async () => {
@@ -1059,6 +1071,12 @@ describe("displayDp1Playlist with a relayer session: the FF1's frame", () => {
   });
   afterEach(() => {
     uninstallLocalStorage();
+  });
+
+  it("reads the player that could not take the playlist as a failure to retry, as the grant path does", async () => {
+    const fetchImpl = relayerAnswer(200, { message: { ok: false, error: "Player is not ready" } });
+    const error = (await captureError(displayDp1Playlist({ session: relayerSession, playlist, relayerBaseUrl: "https://relayer.example", fetchImpl }))) as DisplayError;
+    expect(error.code).toBe("display_failed");
   });
 
   it("refuses a playlist over the 4 MiB frame of FF OS 2.0.x before posting it", async () => {

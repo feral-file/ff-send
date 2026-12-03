@@ -23,7 +23,14 @@
   native player answers a refused playlist as `{"message":{"ok":false,…}}`;
   a display grant's cast read only a top-level `ok` and reported success.
   It now reads both, as a relayer session's cast already did, and fails with
-  `display_rejected` (or `playlist_too_large`, as above).
+  `display_rejected` (or `playlist_too_large`, as above). On both paths a
+  nested `error` other than `contentBlocked` (the player could not be
+  reached, or its result is unknown) is `display_failed`, worth a retry, as
+  the FF1's reply contract says.
+- **A refused compressed value is read again.** When an Art Computer that
+  listed `dp1_call_gz` refuses the value (it inflates less than it said, as
+  just after a reboot), its status is read again and the playlist sent once
+  more in the form that read allows.
 - **The default deadline follows the request as sent**, so a compressed
   playlist is not given the time its plain form would need. `timeoutMs` is
   the deadline of each round trip; the status read takes at most 10 s.
