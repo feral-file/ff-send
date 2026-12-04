@@ -8,6 +8,7 @@ import {
   plainRequest,
   readCapabilities,
   refusedForSize,
+  spansRelayChunks,
   utf8Bytes,
   type DeviceCapabilities
 } from "./castPlan.js";
@@ -15,6 +16,7 @@ import type { DisplayGrantSession, EphemeralBrowserSession, RelayerSession } fro
 import { findEnvelopeAnswer, openReply, sealRequest, type ReplyClaims } from "./control/codec.js";
 import { thumbprint } from "./control/jwk.js";
 import { RelayClient, RelayConnectError, RelayUndeliveredError, type SocketFactory } from "./control/relay-client.js";
+import { RelaySession, type V2Client, type V2ClientFactory } from "./control/relay-session.js";
 import { DisplayError } from "./errors.js";
 import {
   deleteStoredDisplayGrant,
@@ -151,23 +153,28 @@ async function sendCommand(
   req: Record<string, unknown>,
   reserve: () => Promise<number>,
   timeoutMs: number,
-  socketFactory: SocketFactory | undefined
+  socketFactory: SocketFactory | undefined,
+  relays?: RelaySession
 ): Promise<CommandOutcome> {
   const deadline = Date.now() + timeoutMs;
-  const keyed = await sendOnChannel(await thumbprint(record.profile.sig), record, cmd, req, reserve, timeoutMs, socketFactory);
+  const keyed = await sendOnChannel(await thumbprint(record.profile.sig), record, cmd, req, reserve, timeoutMs, socketFactory, relays);
   const remainingMs = deadline - Date.now();
   if (keyed.kind === "reply" || !(keyed.error instanceof RelayUndeliveredError) || remainingMs < fallbackFloorMs) {
     return keyed;
   }
-  return sendOnChannel(record.deviceId, record, cmd, req, reserve, remainingMs, socketFactory);
+  return sendOnChannel(record.deviceId, record, cmd, req, reserve, remainingMs, socketFactory, relays);
 }
 
 /**
  * Seals one `cmd` request under the grant's keys and carries it over one
  * relay v2 channel: fan out, ACK every frame, chunk over 32 KiB, and pin the
- * first reply that verifies against the pinned profile. The socket is opened
- * for this attempt and closed right after; a browser never holds an idle
- * relay slot.
+ * first reply that verifies against the pinned profile.
+ *
+ * Without `relays` the socket is opened for this attempt and closed right
+ * after; a browser never holds an idle relay slot. With it the client comes
+ * from the cast's session and stays open for the cast's next request, already
+ * pinned to the FF1 (control/relay-session.ts); a request that ends without a
+ * verified reply retires it, and the cast closes the session when it ends.
  */
 async function sendOnChannel(
   channel: string,
@@ -176,11 +183,15 @@ async function sendOnChannel(
   req: Record<string, unknown>,
   reserve: () => Promise<number>,
   timeoutMs: number,
-  socketFactory: SocketFactory | undefined
+  socketFactory: SocketFactory | undefined,
+  relays?: RelaySession
 ): Promise<CommandOutcome> {
-  let client: RelayClient;
+  let client: V2Client;
   try {
-    client = new RelayClient(record.relayV2Endpoint, channel, socketFactory);
+    client =
+      relays === undefined
+        ? openRelayClient(record.relayV2Endpoint, channel, socketFactory)
+        : relays.client(record.relayV2Endpoint, channel, socketFactory, openRelayClient);
   } catch (error) {
     return { kind: "failed", error: toError(error), unrecognized: false };
   }
@@ -190,6 +201,7 @@ async function sendOnChannel(
   const verified = new WeakMap<object, ReplyClaims>();
   let unrecognized = false;
   let reserveError: unknown;
+  let settledByReply = false;
   try {
     const settled = await client.requestPrepared(async () => {
       let ctr: number;
@@ -228,6 +240,7 @@ async function sendOnChannel(
     if (claims === undefined) {
       return { kind: "failed", error: new Error("relay settled without a verified reply"), unrecognized };
     }
+    settledByReply = true;
     return { kind: "reply", claims };
   } catch (error) {
     if (reserveError !== undefined) {
@@ -235,9 +248,15 @@ async function sendOnChannel(
     }
     return { kind: "failed", error: toError(error), unrecognized };
   } finally {
-    client.close();
+    if (relays === undefined) {
+      client.close();
+    } else if (!settledByReply) {
+      relays.retire(client);
+    }
   }
 }
+
+const openRelayClient: V2ClientFactory = (endpoint, channel, socketFactory) => new RelayClient(endpoint, channel, socketFactory);
 
 /**
  * A `display_failed` in which no verified reply came back: the relay refused
@@ -366,15 +385,34 @@ const noCompressionRecheckMs = 24 * 60 * 60_000;
  *    and sends the playlist once more, plain, in a new envelope.
  * 4. A player refusal (`playlist_invalid`) of a playlist over the FF1's
  *    sizes is `playlist_too_large`; any other refusal `display_rejected`.
+ *
+ * Every request of one cast shares one relay connection per channel
+ * (control/relay-session.ts), closed when the cast ends: the status read pins
+ * the FF1, so the cast after it goes to the FF1 alone, with two chunks in
+ * flight, instead of to every peer on the channel one chunk at a time. A cast
+ * that crosses the relay in several chunks therefore reads the status on its
+ * connection even when the grant holds the answer (pinFF1).
  */
 async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void): Promise<void> {
+  const relays = new RelaySession();
+  try {
+    await displayOnRelays(options, session, stillWanted, relays);
+  } finally {
+    relays.close();
+  }
+}
+
+async function displayOnRelays(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void, relays: RelaySession): Promise<void> {
   const measured = measurePlaylist(options.playlist);
-  let known = measured.bytes >= compressFromBytes ? await knownCapabilities(options, session, stillWanted) : undefined;
+  let known = measured.bytes >= compressFromBytes ? await knownCapabilities(options, session, stillWanted, relays) : undefined;
   let plan = await planCast(measured, known?.capabilities);
+  if (plan.kind === "send" && known?.cached === true && spansRelayChunks(plan.req)) {
+    await pinFF1(options, session, stillWanted, relays);
+  }
   if (plan.kind === "too_large" && known?.cached === true) {
     // A re-read that cannot tell leaves the cached values standing: the FF1
     // did advertise them, and they still say what it last played.
-    const fresh = await readCapabilitiesFresh(options, session, stillWanted);
+    const fresh = await readCapabilitiesFresh(options, session, stillWanted, relays);
     if (fresh.capabilities !== undefined) {
       known = fresh;
       plan = await planCast(measured, known.capabilities);
@@ -391,7 +429,7 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
     throw new DisplayError(plan.message, "playlist_too_large");
   }
   const send = (req: Record<string, unknown>): Promise<GrantReply> =>
-    sendGrantCommand(session, "displayPlaylist", req, options.timeoutMs ?? castDeadline(req), options.socketFactory, stillWanted);
+    sendGrantCommand(session, "displayPlaylist", req, options.timeoutMs ?? castDeadline(req), options.socketFactory, stillWanted, relays);
   let reply = await send(plan.req);
   if (plan.compressed && !reply.claims.ok && reply.claims.code === "permission_denied") {
     const limits = known?.capabilities?.limits;
@@ -406,7 +444,7 @@ async function displayWithGrant(options: DisplayDp1PlaylistOptions, session: Dis
     // read said (a reboot before its player reported, or older firmware).
     // A verified refusal is a known outcome, so read it again and send once
     // more in whatever form that read allows.
-    known = await readCapabilitiesFresh(options, session, stillWanted);
+    known = await readCapabilitiesFresh(options, session, stillWanted, relays);
     const again = await planCast(measured, known.capabilities);
     if (again.kind === "too_large") {
       throw known.capabilities === undefined && known.failure !== undefined ? known.failure : new DisplayError(again.message, "playlist_too_large");
@@ -457,14 +495,14 @@ const verdictErrors = new Set(["contentBlocked", "playlistInvalid", "sourceUnrea
 type KnownCapabilities = { capabilities?: DeviceCapabilities; cached: boolean; failure?: Error };
 
 /** The grant's cached capabilities while they hold, else a fresh read. */
-async function knownCapabilities(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void): Promise<KnownCapabilities> {
+async function knownCapabilities(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void, relays: RelaySession): Promise<KnownCapabilities> {
   const record = await readStoredDisplayGrant(currentOrigin());
   const cached = record?.ctl === session.ctl ? storedCapabilities(record.capabilities) : undefined;
   if (cached !== undefined && capabilitiesHold(cached, Date.now())) {
     const capabilities: DeviceCapabilities = cached.limits === undefined ? { features: cached.features } : { features: cached.features, limits: cached.limits };
     return { capabilities, cached: true };
   }
-  return readCapabilitiesFresh(options, session, stillWanted);
+  return readCapabilitiesFresh(options, session, stillWanted, relays);
 }
 
 /**
@@ -516,11 +554,11 @@ function capabilitiesHold(cached: StoredCapabilities, now: number): boolean {
  *   revoked or let expire (deleted), a pairing another tab replaced, or an
  *   unverified "unknown controller" from the channel.
  */
-async function readCapabilitiesFresh(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void): Promise<KnownCapabilities> {
+async function readCapabilitiesFresh(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void, relays: RelaySession): Promise<KnownCapabilities> {
   const timeoutMs = Math.min(options.timeoutMs ?? capabilitiesTimeoutMs, capabilitiesTimeoutMs);
   let reply: GrantReply;
   try {
-    reply = await sendGrantCommand(session, "getDeviceStatus", {}, timeoutMs, options.socketFactory, stillWanted);
+    reply = await sendGrantCommand(session, "getDeviceStatus", {}, timeoutMs, options.socketFactory, stillWanted, relays);
   } catch (error) {
     if (error instanceof UnansweredError) {
       return { cached: false, failure: error };
@@ -546,6 +584,31 @@ async function readCapabilitiesFresh(options: DisplayDp1PlaylistOptions, session
     return { cached: false, failure: new DisplayError("the FF1 reported a replayed request", "display_failed") };
   }
   return { cached: false, failure: new DisplayError(`the FF1 refused the status request (${claims.code ?? "unknown"})`, "display_failed") };
+}
+
+/**
+ * Pins the FF1 on the cast's relay connection with one `getDeviceStatus`,
+ * before a cast that would otherwise fan out every chunk to every peer on the
+ * channel. Any verified reply pins, a refusal included. The reply only pins:
+ * the cached capabilities and the plan made from them stand, so a downgrade
+ * the grant recorded is not undone by what the FF1 advertises. A read with no
+ * answer leaves the cast to fan out, as before. A `replay` moves the counter,
+ * as for any request (§14.4), so the cast after it seals fresh.
+ */
+async function pinFF1(options: DisplayDp1PlaylistOptions, session: DisplayGrantSession, stillWanted: () => void, relays: RelaySession): Promise<void> {
+  const timeoutMs = Math.min(options.timeoutMs ?? capabilitiesTimeoutMs, capabilitiesTimeoutMs);
+  let reply: GrantReply;
+  try {
+    reply = await sendGrantCommand(session, "getDeviceStatus", {}, timeoutMs, options.socketFactory, stillWanted, relays);
+  } catch (error) {
+    if (error instanceof UnansweredError) {
+      return;
+    }
+    throw error;
+  }
+  if (!reply.claims.ok && reply.claims.code === "replay") {
+    await reserveCounter(reply.origin, replayCounterJump, reply.record.ctl);
+  }
 }
 
 /** Best effort: a cache that cannot be written costs one more status read next time. */
@@ -622,7 +685,8 @@ async function sendGrantCommand(
   req: Record<string, unknown>,
   timeoutMs: number,
   socketFactory: SocketFactory | undefined,
-  stillWanted: () => void
+  stillWanted: () => void,
+  relays?: RelaySession
 ): Promise<GrantReply> {
   const requestName = requestNameOf(command);
   const origin = currentOrigin();
@@ -650,7 +714,7 @@ async function sendGrantCommand(
     }
     return reserved.ctr;
   };
-  const outcome = await sendCommand(record, command, req, reserve, timeoutMs, socketFactory);
+  const outcome = await sendCommand(record, command, req, reserve, timeoutMs, socketFactory, relays);
   if (outcome.kind === "failed") {
     if (outcome.unrecognized) {
       throw new DisplayError("the FF1 no longer recognizes this site's pairing", "device_unrecognized");

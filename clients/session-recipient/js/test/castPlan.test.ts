@@ -11,6 +11,7 @@ import {
   planCast,
   readCapabilities,
   refusedForSize,
+  spansRelayChunks,
   type CastPlan
 } from "../src/castPlan.js";
 
@@ -131,6 +132,13 @@ describe("size checks", () => {
   it("bounds a relayer session's cast body by the FF1's 4 MiB frame, less the relayer's wrapper", () => {
     expect(fitsLegacyRelayerFrame("x".repeat(legacyRelayerFrameBytes - 1024))).toBe(true);
     expect(fitsLegacyRelayerFrame("x".repeat(legacyRelayerFrameBytes - 1023))).toBe(false);
+  });
+
+  it("reads a request as several relay chunks once its sealed estimate passes 32 KiB", () => {
+    // 16/9 of the request plus 4 KiB: about 16 KiB of request fills one chunk.
+    const request = (bytes: number) => ({ dp1_call: "x".repeat(bytes - JSON.stringify({ dp1_call: "" }).length) });
+    expect(spansRelayChunks(request(16_128))).toBe(false);
+    expect(spansRelayChunks(request(16_130))).toBe(true);
   });
 
   it("counts UTF-8 bytes, not UTF-16 units", () => {

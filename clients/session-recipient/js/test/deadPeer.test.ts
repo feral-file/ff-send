@@ -14,7 +14,6 @@ import { deviceOnRelay, plainOnlyCapabilities, resetIndexedDb, seedGrant } from 
  */
 const testOrigin = "https://nft.example";
 const playlist = { dpVersion: "1.0.0", title: "cast", items: [] };
-const big = { ...playlist, items: Array.from({ length: 200 }, (_, index) => ({ id: String(index), source: `https://art.example/${"x".repeat(100)}` })) };
 const dead: FakePeer = { id: "conn_ff1_dropped", acks: false };
 const session: DisplayGrantSession = { kind: "displayGrant", deviceId: "FF1-FIXTURE1", ctl: "", persistent: true };
 
@@ -48,14 +47,18 @@ describe("an FF1 connection the relay still lists after it dropped", () => {
     expect(took).toBeLessThan(1000);
   });
 
-  it("costs a chunked playlist the fan-out grace for each chunk, no more", async () => {
+  it("costs a chunked playlist no fan-out grace: the status read pins the live connection and the chunks go to it alone", async () => {
     const relay = deviceOnRelay(await seeded(), undefined, [dead]);
-    const took = await timed(displayDp1Playlist({ session, playlist: big, socketFactory: relay.socketFactory }));
-    const chunks = relay.frames.filter((frame) => frame.to === "peers").length;
-    expect(chunks).toBe(2);
-    expect(relay.ff1.seen).toHaveLength(1);
-    // Every chunk but the last waits FANOUT_GRACE_MS (1 s) for the dropped connection's ACK.
-    expect(took).toBeLessThan(chunks * 1000);
+    const larger = { ...playlist, items: Array.from({ length: 1200 }, (_, index) => ({ id: String(index), source: `https://art.example/${"x".repeat(100)}` })) };
+    const took = await timed(displayDp1Playlist({ session, playlist: larger, socketFactory: relay.socketFactory }));
+    expect(relay.frames.filter((frame) => frame.to === "peers")).toHaveLength(1);
+    const chunks = relay.frames.filter((frame) => frame.payload["relayChunk"] !== undefined);
+    expect(chunks.length).toBeGreaterThan(5);
+    expect(chunks.every((frame) => frame.to === "conn_ff1")).toBe(true);
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    // Only the status read waits FANOUT_GRACE_MS (1 s) for the dropped connection's ACK; fanned
+    // out, every chunk but the last of the cast waited it too.
+    expect(took).toBeLessThan(2000);
   });
 
   it("reaches the FF1 once it reconnects, when the request first went to the dropped connection alone", async () => {

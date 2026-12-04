@@ -4,7 +4,8 @@
  * by `btoa`/`atob` and the untyped JSON narrowed for strict TypeScript. The
  * behaviour is the same: fan out the first copy to `peers`, ACK every inbound
  * frame, chunk over 32 KiB, pin the first peer whose reply verifies, and type
- * failures as undelivered or ambiguous. Keep the two in step.
+ * failures as undelivered or ambiguous. A unicast upload to the pinned peer
+ * keeps up to two chunks unacknowledged (sendWindowFrom). Keep the two in step.
  */
 
 /** Maximum reconstructed command size, matching the FF1 command ingress. */
@@ -40,6 +41,19 @@ const BACKOFF_MAX_MS = 4000;
  * pings at least every 30 s.
  */
 export const PING_INTERVAL_MS = 25_000;
+/**
+ * MAX_SEND_WINDOW is the most chunks of one transfer this client keeps
+ * unacknowledged at one peer (feral-file#3597). The relay refuses a source's
+ * frame with `backpressure` once `hello.limits.perSourceMessages` of its
+ * frames to that recipient await an ACK, so the window is
+ * min(MAX_SEND_WINDOW, perSourceMessages), and 1 when the hello carries no
+ * limits (an older relay). Two, not perSourceMessages: the recipient's shared
+ * pendingMessages/pendingBytes window also serves other senders, and two
+ * frames already hide one round trip per chunk, which is the whole gain. The
+ * FF1 sends its own replies with the same rule (ffos-user ff1-control-v1.md,
+ * "Device sending on v2"; feral-controld sendWindowFrom).
+ */
+const MAX_SEND_WINDOW = 2;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 /** MESSAGE_ID_PATTERN is the shape of the messageID this client issues. */
 const MESSAGE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -210,6 +224,8 @@ export class RelayClient {
   private connected = false;
   private retryTimer?: ReturnType<typeof setTimeout>;
   private player?: string;
+  /** Chunks of one unicast transfer kept unacknowledged (MAX_SEND_WINDOW). */
+  private window = 1;
   private readonly peers = new Set<string>();
   private readonly pending = new Map<string, Pending>();
   private readonly receipts = new Map<string, Receipt>();
@@ -265,6 +281,14 @@ export class RelayClient {
   }
 
   /** close releases the socket and all pending calls, including readiness. */
+  /**
+   * isClosed reports a client that can carry no more requests: closed by its
+   * owner, or by itself when the pinned player left or the socket failed.
+   */
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
   close(error = new Error("Relay client closed")): void {
     if (this.closed) {
       return;
@@ -436,17 +460,40 @@ export class RelayClient {
     }
     const transfer = crypto.randomUUID();
     const count = Math.ceil(body.length / CHUNK_SIZE);
+    const window = to === "peers" ? 1 : this.window;
     const sendStates = new Map<string, PeerState>();
-    for (let index = 0; index < count && active(); index++) {
-      const payload = chunkPayload(body, transfer, index, count);
-      const receipt = await this.writeFrame(payload, to, delivery, active);
+    const inflight: Promise<ReceiptResult>[] = [];
+    let merged = 0;
+    // settleOldest merges the oldest outstanding receipt and reports whether
+    // the transfer may go on.
+    const settleOldest = async (): Promise<"empty" | "stop" | "go"> => {
+      const next = inflight.shift();
+      if (next === undefined) {
+        return "stop";
+      }
+      const receipt = await next;
+      const first = merged++ === 0;
       if (receipt.empty) {
-        return { empty: true };
+        return "empty";
       }
-      mergeChunkResult(sendStates, receipt, index === 0);
-      if (![...sendStates.values()].includes("full")) {
-        break;
+      mergeChunkResult(sendStates, receipt, first);
+      return [...sendStates.values()].includes("full") ? "go" : "stop";
+    };
+    let verdict: "empty" | "stop" | "go" = "go";
+    for (let index = 0; index < count && active() && verdict === "go"; index++) {
+      inflight.push(this.writeFrame(chunkPayload(body, transfer, index, count), to, delivery, active));
+      if (inflight.length >= (index === 0 ? 1 : window)) {
+        verdict = await settleOldest();
       }
+    }
+    // Merge the receipts still outstanding, even after a stop: a later one
+    // can only downgrade a peer, and the states must hold every receipt.
+    while (inflight.length > 0) {
+      const last = await settleOldest();
+      verdict = verdict === "empty" ? verdict : last === "go" ? verdict : last;
+    }
+    if (verdict === "empty") {
+      return { empty: true };
     }
     for (const [peer, state] of sendStates) {
       states.set(peer, state);
@@ -458,7 +505,9 @@ export class RelayClient {
   private writeFrame(payload: Uint8Array, to: string, delivery: Delivery, active: () => boolean): Promise<ReceiptResult> {
     const id = crypto.randomUUID();
     const frame = encodeRelayFrame({ v: 2, id, to }, payload);
-    const write = this.frameWrites.then(async (): Promise<ReceiptResult> => {
+    // The write resolves once the frame is on the socket, carrying its
+    // receipt, so the next frame of a window is not held until this one's ACK.
+    const write = this.frameWrites.then(async (): Promise<ReceiptResult | { receipt: Promise<ReceiptResult> }> => {
       const delay = this.nextFrameAt - Date.now();
       if (delay > 0) {
         await new Promise((resolve) => setTimeout(resolve, delay));
@@ -480,10 +529,10 @@ export class RelayClient {
       } catch (error) {
         this.close(toError(error));
       }
-      return receipt;
+      return { receipt };
     });
     this.frameWrites = write.then(() => undefined, () => undefined);
-    return write;
+    return write.then((written) => ("receipt" in written ? written.receipt : written));
   }
 
   /**
@@ -647,6 +696,7 @@ export class RelayClient {
         this.peers.add(peer);
       }
     }
+    this.window = sendWindowFrom(event["limits"]);
     this.connected = true;
     this.pinger ??= startPinging(() => this.socket);
     this.readiness.resolve(undefined);
@@ -733,6 +783,19 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
 }
 
 /** backoffMs is a jittered exponential delay for transient relay refusals. */
+/**
+ * sendWindowFrom reads the unicast send window from a hello's `limits`:
+ * min(MAX_SEND_WINDOW, perSourceMessages), and 1 when the relay announced no
+ * usable value.
+ */
+export function sendWindowFrom(limits: unknown): number {
+  const perSource = typeof limits === "object" && limits !== null ? (limits as { perSourceMessages?: unknown }).perSourceMessages : undefined;
+  if (typeof perSource !== "number" || !Number.isInteger(perSource) || perSource < 1) {
+    return 1;
+  }
+  return Math.min(MAX_SEND_WINDOW, perSource);
+}
+
 function backoffMs(attempt: number): number {
   const ceiling = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** attempt);
   return Math.ceil(ceiling * (0.5 + Math.random() / 2));

@@ -133,9 +133,34 @@ describe("displayDp1Playlist over relay v2", () => {
     const relay = deviceOnRelay(grants);
     const big = { ...playlist, items: Array.from({ length: 400 }, (_, index) => ({ id: String(index), source: `https://art.example/${"x".repeat(100)}` })) };
     await displayDp1Playlist({ session, playlist: big, socketFactory: relay.socketFactory });
-    expect(relay.frames.length).toBeGreaterThan(1);
-    expect(relay.frames.every((frame) => frame.payload["relayChunk"] !== undefined)).toBe(true);
-    expect((relay.ff1.seen[0]?.["req"] as { dp1_call: unknown }).dp1_call).toEqual(big);
+    // The status read pins the FF1 (one frame), then the cast goes chunk by chunk.
+    const cast = relay.frames.slice(1);
+    expect(cast.length).toBeGreaterThan(1);
+    expect(cast.every((frame) => frame.payload["relayChunk"] !== undefined)).toBe(true);
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    expect((relay.ff1.seen[1]?.["req"] as { dp1_call: unknown }).dp1_call).toEqual(big);
+  });
+
+  it("sends a chunked cast to the FF1 alone on the connection its status read pinned, and closes it after", async () => {
+    const { grants } = await seeded({ capabilities: plainOnlyCapabilities() });
+    const app: FakePeer = { id: "conn_app" };
+    const relay = deviceOnRelay(grants, undefined, [app]);
+    const big = { ...playlist, items: Array.from({ length: 400 }, (_, index) => ({ id: String(index), source: `https://art.example/${"x".repeat(100)}` })) };
+    await displayDp1Playlist({ session, playlist: big, socketFactory: relay.socketFactory });
+    expect(relay.sockets).toHaveLength(1);
+    expect(relay.sockets[0]?.closed).toBe(true);
+    expect(relay.frames[0]?.to).toBe("peers");
+    expect(relay.frames.slice(1).every((frame) => frame.to === "conn_ff1")).toBe(true);
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+  });
+
+  it("casts a playlist of one chunk on one connection with no status read, as before", async () => {
+    const { grants } = await seeded({ capabilities: plainOnlyCapabilities() });
+    const relay = deviceOnRelay(grants);
+    await displayDp1Playlist({ session, playlist, socketFactory: relay.socketFactory });
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["displayPlaylist"]);
+    expect(relay.sockets).toHaveLength(1);
+    expect(relay.sockets[0]?.closed).toBe(true);
   });
 
   it("ignores a stranger's unverifiable reply and takes the FF1's", async () => {
@@ -876,9 +901,12 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     expect(relay.ff1.seen[2]?.["ctr"]).toBe((relay.ff1.seen[1]?.["ctr"] as number) + 1);
     expect((await readStoredDisplayGrant(testOrigin))?.capabilities?.features).toEqual([]);
 
+    // Plain, the playlist takes several chunks: a status read pins the FF1 first, and the FF1 still
+    // advertising compression does not undo the downgrade.
     await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
-    expect(relay.ff1.seen.map((claims) => claims["cmd"]).slice(3)).toEqual(["displayPlaylist"]);
-    expect(relay.ff1.seen[3]?.["req"]).toHaveProperty("dp1_call");
+    expect(relay.ff1.seen.map((claims) => claims["cmd"]).slice(3)).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    expect(relay.ff1.seen[4]?.["req"]).toHaveProperty("dp1_call");
+    expect((await readStoredDisplayGrant(testOrigin))?.capabilities?.features).toEqual([]);
   });
 
   it("reports a second refusal after the plain resend as display_rejected", async () => {
@@ -889,13 +917,23 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist", "displayPlaylist"]);
   });
 
-  it("casts plain when FF OS refuses the status read, and asks again only after a day", async () => {
+  it("casts plain when FF OS refuses the status read, re-asks for capabilities only after a day, and pins the FF1 before each chunked cast", async () => {
     const { grants } = await seeded();
-    const relay = largeCastDevice(grants, () => ({ ok: false, code: "permission_denied" }));
+    const statusReads: string[] = [];
+    const relay = largeCastDevice(grants, () => {
+      statusReads.push("read");
+      return { ok: false, code: "permission_denied" };
+    });
     await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
+    const firstReadAt = (await readStoredDisplayGrant(testOrigin))?.capabilities?.readAt;
     await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
-    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist", "displayPlaylist"]);
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist", "getDeviceStatus", "displayPlaylist"]);
     expect(relay.ff1.seen[1]?.["req"]).toHaveProperty("dp1_call");
+    expect(relay.ff1.seen[3]?.["req"]).toHaveProperty("dp1_call");
+    // The second read only pinned the FF1: the cached answer was not rewritten.
+    expect((await readStoredDisplayGrant(testOrigin))?.capabilities?.readAt).toBe(firstReadAt);
+    // A refused read is a verified reply too: it pins the FF1, and the cast goes to it alone.
+    expect(relay.frames.filter((frame) => frame.payload["relayChunk"] !== undefined && frame.to === "peers")).toEqual([]);
 
     const record = await readStoredDisplayGrant(testOrigin);
     if (record === undefined) {
@@ -903,7 +941,9 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     }
     await replaceStoredDisplayGrant({ ...record, capabilities: { features: [], readAt: new Date(Date.now() - 25 * 60 * 60_000).toISOString() } });
     await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
-    expect(relay.ff1.seen.map((claims) => claims["cmd"]).slice(3)).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    expect(relay.ff1.seen.map((claims) => claims["cmd"]).slice(4)).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    // After a day the read is a capabilities read again: the cache is rewritten.
+    expect((await readStoredDisplayGrant(testOrigin))?.capabilities?.readAt).not.toBe(record.capabilities?.readAt);
   });
 
   it("does not cast when a channel peer answers the status read that the FF1 does not know this pairing", async () => {
