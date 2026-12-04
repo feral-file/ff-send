@@ -131,6 +131,21 @@ export function fitsSealed(req: Record<string, unknown>): boolean {
   return Math.ceil((utf8Bytes(JSON.stringify(req)) * 16) / 9) + sealedOverheadBytes <= MAX_ENVELOPE_COMPACT_BYTES;
 }
 
+/**
+ * The relay v2 chunk size (control/relay-client.ts CHUNK_SIZE): a request
+ * sealed larger than this crosses the relay in several frames.
+ */
+const relayChunkBytes = 32_768;
+
+/**
+ * Whether a request, once sealed, crosses relay v2 in more than one frame:
+ * the cast worth sending only to the FF1, over a connection a status read
+ * has already pinned. Errs toward "more than one", like fitsSealed.
+ */
+export function spansRelayChunks(req: Record<string, unknown>): boolean {
+  return Math.ceil((utf8Bytes(JSON.stringify(req)) * 16) / 9) + sealedOverheadBytes > relayChunkBytes;
+}
+
 /** Whether a relayer session's `/api/cast` body reaches an FF1 on FF OS 2.0.x in one frame. */
 export function fitsLegacyRelayerFrame(body: string): boolean {
   return utf8Bytes(body) + legacyRelayerWrapperBytes <= legacyRelayerFrameBytes;

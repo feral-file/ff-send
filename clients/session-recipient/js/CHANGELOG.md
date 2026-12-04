@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Large casts go to the Art Computer alone, two chunks at a time**
+  (feral-file/feral-file#3597), ported from ff-cli. All the requests of one
+  cast share one relay v2 connection, closed when the cast ends. The status
+  read pins the Art Computer, so the playlist that follows goes only to it,
+  not to every connection on the channel (the Feral File app's included)
+  waiting on each one's acknowledgement. A cast that crosses the relay in
+  several chunks reads the status first even when the grant holds the
+  answer. That read only pins: it leaves the cached capabilities and the plan
+  made from them as they are. An upload to the pinned Art Computer keeps up to
+  min(2, the relay's `perSourceMessages`) chunks unacknowledged, 1 when the
+  relay announces no limits, with chunk 0 still sent alone. On a simulated
+  relay at a 250 ms round trip, a 48-chunk compressed series (about 1.5 MB
+  sealed) drops from 12 s to 6–7 s, and no longer stretches to 38–59 s when an
+  app connection on the same channel is slow or silent. A playlist of one
+  chunk is sent as before.
+
 ## 0.7.0
 
 - **Large playlists: compressed casts and the Art Computer's limits**
