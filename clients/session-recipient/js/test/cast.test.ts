@@ -154,6 +154,37 @@ describe("displayDp1Playlist over relay v2", () => {
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
   });
 
+  it("casts on a fresh connection, fanned out, when the status read that would pin the FF1 goes unanswered", async () => {
+    const { grants } = await seeded({ capabilities: plainOnlyCapabilities() });
+    const ff1 = new FakeFF1(fixtureDevice(), grants);
+    // The FF1 takes the status read and drops its reply; it answers the cast.
+    const relay = fakeRelay({
+      peers: [{ id: "conn_ff1", respond: (message) => {
+        const answer = ff1.handle(message);
+        return ff1.seen.at(-1)?.["cmd"] === "getDeviceStatus" ? undefined : answer;
+      } }]
+    });
+    const big = { ...playlist, items: Array.from({ length: 400 }, (_, index) => ({ id: String(index), source: `https://art.example/${"x".repeat(100)}` })) };
+    await displayDp1Playlist({ session, playlist: big, socketFactory: relay.socketFactory, timeoutMs: 800 });
+    expect(ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    // The unanswered read retired its socket; the cast opened another and, with nothing pinned, fanned out.
+    expect(relay.sockets).toHaveLength(2);
+    expect(relay.sockets.every((socket) => socket.closed)).toBe(true);
+    expect(relay.frames.slice(1).every((frame) => frame.to === "peers")).toBe(true);
+  });
+
+  it("moves the counter past a replay answer to the pinning status read, and the cast seals fresh", async () => {
+    const { grants } = await seeded({ capabilities: plainOnlyCapabilities() });
+    const relay = deviceOnRelay(grants, (claims) => (claims["cmd"] === "getDeviceStatus" ? { ok: false, code: "replay" } : { ok: true, res: { ok: true } }));
+    const big = { ...playlist, items: Array.from({ length: 400 }, (_, index) => ({ id: String(index), source: `https://art.example/${"x".repeat(100)}` })) };
+    await displayDp1Playlist({ session, playlist: big, socketFactory: relay.socketFactory });
+    expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
+    expect(relay.ff1.seen[1]?.["ctr"]).toBeGreaterThan((relay.ff1.seen[0]?.["ctr"] as number) + 1000);
+    // A verified refusal pins all the same: the cast went to the FF1 alone, on the same socket.
+    expect(relay.sockets).toHaveLength(1);
+    expect(relay.frames.slice(1).every((frame) => frame.to === "conn_ff1")).toBe(true);
+  });
+
   it("casts a playlist of one chunk on one connection with no status read, as before", async () => {
     const { grants } = await seeded({ capabilities: plainOnlyCapabilities() });
     const relay = deviceOnRelay(grants);

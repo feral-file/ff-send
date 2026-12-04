@@ -280,7 +280,6 @@ export class RelayClient {
     }
   }
 
-  /** close releases the socket and all pending calls, including readiness. */
   /**
    * isClosed reports a client that can carry no more requests: closed by its
    * owner, or by itself when the pinned player left or the socket failed.
@@ -289,6 +288,7 @@ export class RelayClient {
     return this.closed;
   }
 
+  /** close releases the socket and all pending calls, including readiness. */
   close(error = new Error("Relay client closed")): void {
     if (this.closed) {
       return;
@@ -515,7 +515,10 @@ export class RelayClient {
       this.nextFrameAt = Date.now() + Math.max(20, Math.ceil((frame.byteLength * 1000) / 750_000));
       // Re-checked after the pacing wait: a request whose deadline already
       // fired was reported on what had been written, so nothing more may go.
-      if (this.closed || !active()) {
+      // A socket that is no longer open (closed while the page was suspended,
+      // its close event not yet handled) drops a frame without throwing, so
+      // the frame is counted as never written rather than maybe delivered.
+      if (this.closed || !active() || this.socket.readyState !== 1) {
         return refusedLocally(to);
       }
       const receipt = this.expectReceipt(id, to, delivery);
@@ -782,7 +785,6 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
   return isObject(parsed) ? parsed : undefined;
 }
 
-/** backoffMs is a jittered exponential delay for transient relay refusals. */
 /**
  * sendWindowFrom reads the unicast send window from a hello's `limits`:
  * min(MAX_SEND_WINDOW, perSourceMessages), and 1 when the relay announced no
@@ -796,6 +798,7 @@ export function sendWindowFrom(limits: unknown): number {
   return Math.min(MAX_SEND_WINDOW, perSource);
 }
 
+/** backoffMs is a jittered exponential delay for transient relay refusals. */
 function backoffMs(attempt: number): number {
   const ceiling = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** attempt);
   return Math.ceil(ceiling * (0.5 + Math.random() / 2));
