@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1
 
 - **Large casts go to the Art Computer alone, two chunks at a time**
   (feral-file/feral-file#3597), ported from ff-cli. All the requests of one
