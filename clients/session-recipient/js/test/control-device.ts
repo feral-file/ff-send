@@ -1,6 +1,6 @@
 /**
  * Test-only FF1 device side of the control protocol v1, written from the spec
- * (ffos-user docs/ff1-control-v1.md) with node:crypto only. Ported from
+ * (ffos docs/ff1-control-v1.md) with node:crypto only. Ported from
  * ff-cli tests/helpers/control-device.ts.
  *
  * It deliberately shares NO code with src/control (which uses jose and its

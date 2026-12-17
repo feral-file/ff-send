@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { DeviceKeys, Jwk } from "./control-device.js";
 
-/** The vendored ffos-user protocol fixtures (see fixtures/ff1-control-v1/SOURCE.md). */
+/** The vendored ffos protocol fixtures (see fixtures/ff1-control-v1/SOURCE.md). */
 export const fixturesDir = path.join(import.meta.dirname, "fixtures", "ff1-control-v1");
 
 export type Fixture = {

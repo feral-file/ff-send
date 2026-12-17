@@ -34,7 +34,7 @@ expect change between 0.x versions, and open issues freely — integration
 feedback is exactly what this stage is for.
 
 The library pairs through the Mint Pairing Broker. From 0.5.0 it casts over relay v2
-with a display grant of the FF1 control protocol (ffos-user
+with a display grant of the FF1 control protocol (ffos
 `docs/ff1-control-v1.md` §5.7);
 the relay client and codec under `clients/session-recipient/js/src/control`
 are a port of the maintained ff-cli client, kept in step with it rather than
@@ -61,7 +61,7 @@ does not depend on the repository's name.
 Go module paths still use the pre-rename repository path
 (`github.com/feral-file/ff-art-computer-handoff/...`); GitHub redirects keep
 them resolving, and the module paths will move in a later coordinated change
-with `ffos-user`.
+with `ffos`.
 
 ## Design Docs
 

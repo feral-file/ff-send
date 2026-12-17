@@ -1,6 +1,6 @@
 /**
  * Strict JSON and base64url decoding for the FF1 control protocol v1
- * (ffos-user docs/ff1-control-v1.md §1). Ported from ff-cli
+ * (ffos docs/ff1-control-v1.md §1). Ported from ff-cli
  * (src/utilities/control/strict-json.ts) with `Buffer` replaced by
  * `btoa`/`atob`; keep the two in step.
  *

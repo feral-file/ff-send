@@ -1,5 +1,5 @@
 /**
- * FF1 control protocol v1 codec (ffos-user docs/ff1-control-v1.md), the
+ * FF1 control protocol v1 codec (ffos docs/ff1-control-v1.md), the
  * browser side of a display grant: seal `cmd` requests (§3) and open replies
  * (§4). Ported from ff-cli (src/utilities/control/codec.ts) onto WebCrypto:
  * the signing key is a `CryptoKey`, and the thumbprint and key checks are
