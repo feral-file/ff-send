@@ -1,7 +1,7 @@
 // Command go-minter-helper plays the Art Computer in the integration tests: it
 // joins a channel the browser library created, checks the attested origin,
 // and answers the mint request with a display grant for the keys it sent,
-// pinned to a fixed device profile (the ffos-user fixture FF1).
+// pinned to a fixed device profile (the ffos fixture FF1).
 package main
 
 import (
@@ -19,7 +19,7 @@ import (
 
 const expectedOrigin = "https://nft.example"
 
-// fixtureProfile is the public profile of FF1-FIXTURE1 from the ffos-user
+// fixtureProfile is the public profile of FF1-FIXTURE1 from the ffos
 // control fixtures (clients/session-recipient/js/test/fixtures/ff1-control-v1/keys.json).
 var fixtureProfile = minter.DisplayGrantProfile{
 	Version: 1,

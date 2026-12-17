@@ -13,7 +13,7 @@ The normative spec is `docs/ff1-control-v1.md` in the same commit; §12 defines
 the fixture format. The Go generator is
 `components/feral-controld/control/internal/fixturegen`.
 
-Do not edit these files by hand. To update them, regenerate them in ffos-user
+Do not edit these files by hand. To update them, regenerate them in ffos
 (`go run ./control/cmd/genfixtures` from `components/feral-controld`), copy the
 directory here, and update the commit above. `test/control-conformance.test.ts`
 runs every request, reply and approval-code vector.
