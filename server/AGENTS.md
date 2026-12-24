@@ -17,7 +17,7 @@ go build ./...
 
 ## Rules
 
-- bbolt is the target source of truth for server state.
+- bbolt is the source of truth for server state.
 - Do not add in-memory maps for sessions, payloads, token state, expiry state, or test shortcuts.
 - Do not log bearer tokens, pairing tokens, public keys, `browserInfo`, raw session tokens, or playlist content. Log an attested origin as its host only.
 - Do not turn this service into a DP1 playlist proxy.
