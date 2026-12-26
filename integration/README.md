@@ -2,7 +2,7 @@
 
 `integration/` contains Vitest tests for cross-component behavior.
 
-Integration coverage exercises the site-initiated mint pairing flow described in [Sequential Flow](../docs/sequential-flow.md): the NFT display website's requester library creates a channel on the Mint Pairing Broker, the Go ephemeral token minter embedded in FF1 `feral-controld` joins it (by the app link's channel and pairing token, or by the six-digit code), and the E2EE mint request and result travel through the broker as a short-lived opaque transport. `ff-controller` approval through `ff-relayer` and the FF1 display path sit outside these tests.
+Integration coverage exercises the site-initiated mint pairing flow: the NFT display website's requester library creates a channel on the Mint Pairing Broker, the Go ephemeral token minter embedded in FF1 `feral-controld` joins it (by the app link's channel and pairing token, or by the six-digit code), and the E2EE mint request and result travel through the broker as a short-lived opaque transport. `ff-controller` approval through `ff-relayer` and the FF1 display path sit outside these tests.
 
 ## Commands
 
