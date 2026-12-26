@@ -41,7 +41,7 @@ from before **Forget** or a page lifecycle change.
 
 ## Delivered Grant Payload
 
-The decrypted broker result is expected to be a `mint_succeeded` payload containing a top-level `displayGrant` with `ctl`, the FF1's `profile`, `relayV2Endpoint` and an optional expiry. An Art Computer on FF OS without display grants answers with a `session` instead, which the library discards with `device_unsupported`.
+The decrypted broker result is expected to be a `mint_succeeded` payload containing a top-level `displayGrant` with `ctl`, the FF1's `profile`, `relayV2Endpoint` and an optional expiry. An Art Computer on FF OS without display grants answers with a `session` instead, which the library stores as a relayer session and casts through the legacy relayer.
 
 The expiry comes in two variants. A timed grant carries `expiresAt` as an RFC3339 timestamp and stops working when it passes. A grant the device owner chose to keep has no `expiresAt`: it does not expire, the lifetime the page asked for through `requestedExpiresInSeconds` is ignored, and it stays usable until the owner removes it in the mobile app or the site unpairs. Either way the sample stores what it received and re-pairs when a cast comes back `session_rejected`; on `device_unrecognized` the button reads "Pair again?" and re-pairs on the next click.
 

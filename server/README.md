@@ -2,9 +2,7 @@
 
 `server/` contains the Go HTTP service used as the Mint Pairing Broker between NFT display websites and token minters.
 
-Its role is to hold short-lived mint receivers, QR/deep-link or short-code pairing material, and opaque end-to-end encrypted messages between the NFT display website and the Go ephemeral token minter embedded in FF1 `feral-controld`. The broker does not inspect mint requests, approval results, or token payloads. It is not `ff-relayer`, and it should not become a playlist relay. See [Sequential Flow](../docs/sequential-flow.md) for the full party model.
-
-The target database and message-channel design is documented in [Server Design](../docs/server-design.md).
+Its role is to hold short-lived mint receivers, QR/deep-link or short-code pairing material, and opaque end-to-end encrypted messages between the NFT display website and the Go ephemeral token minter embedded in FF1 `feral-controld`. The broker does not inspect mint requests, approval results, or token payloads. It is not `ff-relayer`, and it should not become a playlist relay. See [API Design](../docs/api-design.md) for the HTTP contract.
 
 ## Commands
 
