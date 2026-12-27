@@ -351,51 +351,9 @@ uses the hosted broker by default, so no local server is needed.
 
 ## Status
 
-This guide documents `@feralfile/display` 0.7.1. 0.5.0 was the library's
-first release under its new name; through 0.4.0 it was `@feralfile/play`.
-Moving from `@feralfile/play` 0.4 means changing the package name and import
-specifier and taking the 0.5 changes below, less what 0.6 brings back. The `Play` names
-(`mountPlayOnArtComputerButton`, `PlayOnArtComputerButtonOptions`,
-`PlayOnArtComputerButtonHandle`, `PlayError`, `PlayErrorCode`, and the
-`ff-ac-play*` CSS classes) were deprecated aliases of the `Display` names in
-0.5.x and are gone in 0.6.0; the library's
-[README](../clients/session-recipient/js/README.md#renamed-from-feralfileplay)
-lists them. The default button label is "Display on Art Computer" and an
-error's `name` is `"DisplayError"`.
-
-0.6.0 serves both FF1 generations from one pairing request
-([Both firmware generations](#both-firmware-generations)). Against 0.5:
-
-- `EphemeralBrowserSession` is a union discriminated by `kind`:
-  `"displayGrant"` (`{ deviceId, ctl, expiresAt?, persistent }`, as in 0.5)
-  or `"relayerSession"` (`{ sessionId, expiresAt?, persistent,
-  relayerBaseUrl? }`; the token stays in storage).
-- An FF1 without display grants pairs with a relayer session instead of
-  failing with `device_unsupported`.
-- `relayerBaseUrl` is an option again on `DisplayDp1PlaylistOptions` and the
-  button, with no default; `DisplayDp1PlaylistOptions` takes `fetchImpl`
-  again; `ephemeralBrowserSessionStorageKey` is exported again.
-- A session 0.4 stored is kept and used, no longer removed.
-
-0.5.0 cast only with a device-issued display grant over relay v2. It was a
-breaking 0.x release:
-
-- `EphemeralBrowserSession` is `{ deviceId, ctl, expiresAt?, persistent }`;
-  `token`, `sessionId` and `relayerBaseUrl` are gone, as is the
-  `relayerBaseUrl` option everywhere.
-- `storage` is a boolean (`GrantStorageOptions`); the grant lives in IndexedDB,
-  not `localStorage`, and there is no custom storage adapter:
-  `TokenStorage`, `TokenStorageOptions`, `ephemeralBrowserSessionStorageKey`
-  and `storeEphemeralBrowserSession` are gone.
-  `hasStoredEphemeralBrowserSession(origin)` and
-  `readStoredEphemeralBrowserSession(origin)` are async and take only the
-  origin, as does `clearStoredEphemeralBrowserSession(origin)`;
-  `unpairArtComputer()` is new.
-- `DisplayDp1PlaylistOptions` loses `fetchImpl` (there is no HTTP cast) and
-  gains `socketFactory` (a custom `WebSocket` opener) and `timeoutMs`.
-- New error codes: `device_unsupported`, `device_unrecognized`,
-  `storage_unavailable`, `too_many_sites`.
-- Stored 0.4 session records were removed on first use (0.6 keeps them).
+This guide documents `@feralfile/display` 0.7.1 (published as `@feralfile/play`
+through 0.4.0). For 0.4 → 0.5 → 0.6 breaking changes and rename details, see
+[`CHANGELOG.md`](../clients/session-recipient/js/CHANGELOG.md).
 
 Which library works with which Art Computer:
 
