@@ -23,6 +23,12 @@ A requester from `@feralfile/display` 0.5.0 sends `displayGrant: {"v":1,"sig":<J
 
 `SendMintSuccessResult(ctx, request, MintSuccess{Session, DisplayGrant})` sends a session, a display grant (`DisplayGrantResult`, the payload's top-level `displayGrant`), or both; a grant may only answer a request that sent `displayGrant`. `SendMintSuccess(ctx, request, MintResult)` is unchanged and sends the same bytes as before. `MintResult` JSON never carries a grant.
 
+## Persistent sessions
+
+`MintResult.Persistent` marks an owner-kept session: the encrypted payload carries `"persistent": true` with a `null` `expiresAt`, and `MintResult.ExpiresAt` is ignored.
+
+Persistent session results are gated on the requester's `supportsPersistentSessions` capability flag (sent by the browser library from 0.3.0; absent in earlier clients, which require a string `expiresAt`). When `supportsPersistentSessions` is absent, `MintRequest.SupportsPersistentSessions` decodes as `false`, and `SendMintSuccess` / `SendMintSuccessResult` rejects any `MintResult` with `Persistent: true` before sending a message — the host must fall back to a timed session with a non-zero `ExpiresAt` instead. The wire version stays `v: 1`.
+
 ## Legacy device-initiated pairing
 
 `StartChannel` creates a channel and returns display material for the FF1 frontend; the site joins it. The broker still serves this path for requester library versions before 0.4.0.
