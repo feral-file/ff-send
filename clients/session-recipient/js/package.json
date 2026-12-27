@@ -20,7 +20,8 @@
   "jsdelivr": "./dist/display.js",
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",
