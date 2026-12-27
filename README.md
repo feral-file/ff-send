@@ -19,8 +19,7 @@ Feral File mobile app brings the visitor's FF1 to that channel. On the device,
 which joins the channel and carries the site's encrypted request and the
 result; `feral-controld` asks the owner for approval in the Feral File mobile
 app via `ff-relayer` and issues the browser a revokable display grant scoped
-to the display path. The full flow is documented in
-[docs/sequential-flow.md](docs/sequential-flow.md).
+to the display path.
 
 The hosted broker at `https://handoff.feralfile.com`, the mobile-app approval,
 and the FF1 display path work end to end today. `@feralfile/display` 0.5.0,
@@ -66,8 +65,6 @@ with `ffos`.
 ## Design Docs
 
 - [Integration guide](docs/integration.md)
-- [Sequential flow](docs/sequential-flow.md)
-- [Server design](docs/server-design.md)
 - [API design](docs/api-design.md)
 
 ## Commands

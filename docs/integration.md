@@ -10,7 +10,7 @@ handled by Feral File infrastructure.
 The library targets the web runtime, so it drops into websites, web apps,
 Electron, and web views inside native apps. A fully native client can
 implement the same flow directly against the documented protocol
-([API design](api-design.md), [sequential flow](sequential-flow.md)).
+([API design](api-design.md)).
 
 What the visitor experiences:
 
@@ -47,8 +47,7 @@ broker nor the relay in the middle sees playlist content or can forge a cast. Th
 sends in the clear: your site's origin, the browser metadata you supply in
 `browserInfo`, and the pairing code it issues. Your origin is attested, not
 claimed: the broker takes it from the `Origin` header your visitor's browser
-sets, so the approval sheet in the app names the site that actually asked. The
-full model is in [Sequential Flow](sequential-flow.md). An FF1 on older FF OS
+sets, so the approval sheet in the app names the site that actually asked. An FF1 on older FF OS
 issues a relayer session instead of a grant
 ([Relayer sessions](#relayer-sessions)); with a session, the legacy relayer
 receives the playlist over HTTPS and forwards it to the FF1.

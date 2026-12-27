@@ -11,8 +11,8 @@ Follow [Canon's engineering principles](https://github.com/feral-file/canon/blob
 - `server/`: Go Mint Pairing Broker backed by durable bbolt state (`server/AGENTS.md`).
 - `clients/session-recipient/js/`: `@feralfile/display` TypeScript browser library (`clients/session-recipient/js/AGENTS.md`).
 - `clients/ephemeral-token-minter/go/`: Go ephemeral token minter embedded by FF1 `feral-controld` (`clients/ephemeral-token-minter/go/AGENTS.md`).
-- `integration/`: Vitest cross-component integration tests and sample site (`integration/AGENTS.md`).
-- `docs/`: `integration.md`, `sequential-flow.md`, `server-design.md`, `api-design.md`.
+- `integration/`: Vitest cross-component integration tests and sample site (`integration/README.md`).
+- `docs/`: `integration.md`, `api-design.md`.
 - `.github/workflows/`: `ci.yml` (checks + Docker build), `build-image.yml` (manual DOCR image build), `publish-npm.yml` (npm publish on GitHub Release).
 
 Primary flow is site-initiated pairing (browser creates channel on the broker; FF1 joins and issues a display grant over E2EE; browser casts over relay v2). The broker retains wire compatibility for legacy device-initiated pairing (clients before 0.4.0). `feral-controld`, not the Go minter library, owns mobile-app approval and session/grant issuance.
