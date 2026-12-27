@@ -167,5 +167,27 @@ One release for every Art Computer in the field.
 
 ## 0.5.0
 
-Renamed from `@feralfile/play`; casts with a display grant over relay v2. See
-the README's "Upgrading from 0.4.x".
+Breaking release: renamed from `@feralfile/play` (`@feralfile/play` stops at
+0.4.0) and casts with a device-issued display grant over relay v2.
+
+- **Package & UI rename.** Package is `@feralfile/display`; default button label
+  is `"Display on Art Computer"`, dialog title `"Display on your Art Computer"`,
+  error `name` is `"DisplayError"`, and self-hosted bundle is `display.js`
+  (`play.js` and `Play*` aliases kept as deprecated aliases in 0.5.x only;
+  removed in 0.6.0). The IndexedDB database keeps the name `ff-play`.
+- **Display-grant transport.** Casts only with a display grant over relay v2
+  (no relayer token, `/api/cast`, or `relayerBaseUrl`; older FF OS without
+  display grants fails with `device_unsupported`). `EphemeralBrowserSession` is
+  `{ deviceId, ctl, expiresAt?, persistent }`. `DisplayDp1PlaylistOptions`
+  removes `fetchImpl` and `relayerBaseUrl` and adds `socketFactory` and
+  `timeoutMs`. *(0.6.0 restores legacy relayer-session support, `relayerBaseUrl`,
+  `fetchImpl`, and `ephemeralBrowserSessionStorageKey`.)*
+- **Storage API.** Grants live in origin-scoped IndexedDB; `storage` is a
+  `GrantStorageOptions` boolean (`false` makes pairing fail with
+  `storage_unavailable`). `hasStoredEphemeralBrowserSession(origin)` and
+  `readStoredEphemeralBrowserSession(origin)` are now async and take only
+  `origin`; `clearStoredEphemeralBrowserSession(origin)` also takes only
+  `origin` (and returns `void`). Removed `storeEphemeralBrowserSession`,
+  `ephemeralBrowserSessionStorageKey`, `TokenStorage`, and
+  `TokenStorageOptions`. Stored 0.4 session records are removed on first use
+  *(reversed in 0.6.0, which keeps and uses stored 0.4 sessions)*.

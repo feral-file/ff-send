@@ -1,6 +1,6 @@
 # @feralfile/display
 
-`clients/session-recipient/js/` is `@feralfile/display`, the browser library websites embed to pair a visitor's browser with their Art Computer and display a DP-1 playlist on it. It was published as `@feralfile/play` through 0.4.0; see [Renamed from @feralfile/play](#renamed-from-feralfileplay). Internally it is the mint-pairing requester: the browser client that asks the Go token minter embedded in FF1 `feral-controld` for a **display grant**, a display-only controller record of the FF1 control protocol (ffos `docs/ff1-control-v1.md` §5.7), and then casts to the FF1 over relay v2 with the keys that grant was issued to. An FF1 on FF OS without display grants answers the same request with a **relayer session** instead, and the library casts with it through the legacy relayer, as 0.4 did; see [Both firmware generations](#both-firmware-generations).
+`clients/session-recipient/js/` is `@feralfile/display`, the browser library websites embed to pair a visitor's browser with their Art Computer and display a DP-1 playlist on it (published as `@feralfile/play` through 0.4.0; see [CHANGELOG.md](CHANGELOG.md) for migration notes). Internally it is the mint-pairing requester: the browser client that asks the Go token minter embedded in FF1 `feral-controld` for a **display grant**, a display-only controller record of the FF1 control protocol (ffos `docs/ff1-control-v1.md` §5.7), and then casts to the FF1 over relay v2 with the keys that grant was issued to. An FF1 on FF OS without display grants answers the same request with a **relayer session** instead, and the library casts with it through the legacy relayer; see [Both firmware generations](#both-firmware-generations).
 
 ```sh
 npm i @feralfile/display
@@ -114,66 +114,9 @@ the legacy relayer answers the old session's cast with
 the session, because an old FF1 that is only switched off answers the same.
 The button then reads "Pair again?", and that pairing yields a grant.
 
-## Renamed from @feralfile/play
+## Migration history
 
-The verb for putting art on a display is display, not play, so the package is
-`@feralfile/display` from 0.5.0 and the button reads **Display on Art
-Computer**. `@feralfile/play` stops at 0.4.0. To move, change the dependency
-and the import specifier, then follow [Upgrading from 0.4.x](#upgrading-from-04x).
-The old names were deprecated aliases in 0.5.x and are gone in 0.6.0:
-
-| Removed in 0.6.0 | Use |
-| :-- | :-- |
-| `mountPlayOnArtComputerButton` | `mountDisplayOnArtComputerButton` |
-| `PlayOnArtComputerButtonOptions` | `DisplayOnArtComputerButtonOptions` |
-| `PlayOnArtComputerButtonHandle` | `DisplayOnArtComputerButtonHandle` |
-| `PlayError` | `DisplayError` |
-| `PlayErrorCode` | `DisplayErrorCode` |
-| CSS classes `ff-ac-play`, `ff-ac-play-button`, `ff-ac-play-status` | `ff-ac-display`, `ff-ac-display-button`, `ff-ac-display-status` |
-
-What reads differently: the default button label is "Display on Art
-Computer", the dialog title "Display on your Art Computer", the messages that
-told the visitor to press play now say try again, and an error's `name` is
-`"DisplayError"`. `buttonLabel` and `dialog.copy` overrides work as before, and
-error codes are unchanged. The IndexedDB database keeps the name `ff-play`. The
-self-hosted bundle is `display.js`; only 0.5.x releases also attached it as
-`play.js`.
-
-## Upgrading from 0.5.x
-
-0.6.0 pairs with every FF1 instead of failing older firmware with
-`device_unsupported`. `EphemeralBrowserSession` is a union discriminated by
-`kind` (`"displayGrant"` or `"relayerSession"`); code that reads `deviceId` or
-`ctl` checks `kind === "displayGrant"` first. `relayerBaseUrl` is an option
-again on `DisplayDp1PlaylistOptions` and the button (no default), and
-`DisplayDp1PlaylistOptions` takes `fetchImpl` again for the relayer cast. A
-stored 0.4 session is kept and used, no longer removed. The deprecated
-`Play` aliases, the `ff-ac-play*` class names and the `play.js` release asset
-are gone ([table above](#renamed-from-feralfileplay)). See
-[CHANGELOG.md](CHANGELOG.md).
-
-## Upgrading from 0.4.x
-
-Move straight to 0.6: it keeps the visitor's stored 0.4 session, and an FF1 on
-FF OS with display grants is paired again with a grant the first time the old
-session stops reaching it. What changed against 0.4 is below (written for
-0.5.0; 0.6.0 brings back the relayer session, `relayerBaseUrl`,
-`fetchImpl` and `ephemeralBrowserSessionStorageKey` described above).
-
-0.5.0 is a breaking release. The library casts only with
-a device-issued display grant over relay v2; there is no relayer token, no
-`/api/cast` and no `relayerBaseUrl`. `EphemeralBrowserSession` is now
-`{ deviceId, ctl, expiresAt?, persistent }`, the grant lives in IndexedDB
-(the `storage` option is a boolean; `false` makes pairing fail with
-`storage_unavailable`), `hasStoredEphemeralBrowserSession(origin)` and
-`readStoredEphemeralBrowserSession(origin)` are async and take only the
-origin, as does `clearStoredEphemeralBrowserSession(origin)`;
-`storeEphemeralBrowserSession`, `ephemeralBrowserSessionStorageKey`,
-`TokenStorage` and `TokenStorageOptions` are gone (`storage` is a
-`GrantStorageOptions` boolean). `DisplayDp1PlaylistOptions` loses `fetchImpl`
-and `relayerBaseUrl` and gains `socketFactory` and `timeoutMs`. Stored 0.4 session records are removed
-on first use, so each visitor pairs once more. 0.5 needs an FF1 on FF OS with
-display grants; older firmware fails with `device_unsupported`.
+`@feralfile/display` 0.5.0 renamed `@feralfile/play`; 0.6.0 removed the deprecated `Play*` aliases / `ff-ac-play*` classes and restored dual-generation support (`EphemeralBrowserSession` discriminated by `kind`). See [CHANGELOG.md](CHANGELOG.md) for version-by-version upgrade details.
 
 ## Commands
 
