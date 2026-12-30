@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - **An unsigned playlist is signed before it is sent.** An Art Computer that
   checks signatures refuses a DP-1 document without a `feed` or `curator`
