@@ -17,6 +17,11 @@ import { deviceOnRelay, plainOnlyCapabilities, resetIndexedDb, seedGrant } from 
 const testOrigin = "https://nft.example";
 const playlist = { dpVersion: "1.0.0", title: "cast", items: [] };
 
+/** An unsigned playlist as it is sent: the same document plus one signature. */
+function signedForm(document: Record<string, unknown>): Record<string, unknown> {
+  return { ...document, signatures: [expect.objectContaining({ role: "curator" })] };
+}
+
 beforeEach(() => {
   resetIndexedDb();
   Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: testOrigin } });
@@ -118,6 +123,14 @@ describe("displayDp1Playlist over relay v2", () => {
     expect((await readStoredDisplayGrant(testOrigin))?.ctr).toBe(1);
   });
 
+  it("sends a playlist that already carries a signature exactly as given", async () => {
+    const { grants } = await seeded();
+    const relay = deviceOnRelay(grants);
+    const signed = { ...playlist, signatures: [{ role: "feed", sig: "theirs" }] };
+    await displayDp1Playlist({ session, playlist: signed, socketFactory: relay.socketFactory });
+    expect(relay.ff1.seen[0]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: signed });
+  });
+
   it("seals a fresh envelope with a new counter and rid for every cast", async () => {
     const { grants } = await seeded();
     const relay = deviceOnRelay(grants);
@@ -138,7 +151,7 @@ describe("displayDp1Playlist over relay v2", () => {
     expect(cast.length).toBeGreaterThan(1);
     expect(cast.every((frame) => frame.payload["relayChunk"] !== undefined)).toBe(true);
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
-    expect((relay.ff1.seen[1]?.["req"] as { dp1_call: unknown }).dp1_call).toEqual(big);
+    expect((relay.ff1.seen[1]?.["req"] as { dp1_call: unknown }).dp1_call).toEqual(signedForm(big));
   });
 
   it("sends a chunked cast to the FF1 alone on the connection its status read pinned, and closes it after", async () => {
@@ -712,7 +725,7 @@ describe("displayDp1Playlist with a relayer session", () => {
     expect(url === undefined ? undefined : requestUrl(url)).toBe("https://relayer.example/api/cast");
     expect(init?.method).toBe("POST");
     expect(init?.headers).toMatchObject({ authorization: "Bearer relayer-token-secret" });
-    expect(JSON.parse(init?.body as string)).toEqual({ command: "displayPlaylist", request: { intent: { action: "now_display" }, dp1_call: playlist } });
+    expect(JSON.parse(init?.body as string)).toEqual({ command: "displayPlaylist", request: { intent: { action: "now_display" }, dp1_call: signedForm(playlist) } });
   });
 
   it("prefers the relayer the session names over the option", async () => {
@@ -905,7 +918,7 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist", "displayPlaylist"]);
     for (const claims of relay.ff1.seen.slice(1)) {
       expect(Object.keys(claims["req"] as object).sort()).toEqual(["dp1_call_gz", "intent"]);
-      expect(inflated(claims["req"])).toEqual(series);
+      expect(inflated(claims["req"])).toEqual(signedForm(series));
     }
     expect((await readStoredDisplayGrant(testOrigin))?.capabilities).toMatchObject(advertisesGz);
   });
@@ -915,7 +928,7 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     const relay = largeCastDevice(grants, () => ({ ok: true, res: advertisesGz }));
     await displayDp1Playlist({ session, playlist, socketFactory: relay.socketFactory });
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["displayPlaylist"]);
-    expect(relay.ff1.seen[0]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: playlist });
+    expect(relay.ff1.seen[0]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: signedForm(playlist) });
   });
 
   it("resends plain once when the FF1 refuses the compressed form it advertised, and stops compressing for it", async () => {
@@ -928,7 +941,7 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist", "displayPlaylist"]);
     expect(relay.ff1.seen[1]?.["req"]).toHaveProperty("dp1_call_gz");
-    expect(relay.ff1.seen[2]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: series });
+    expect(relay.ff1.seen[2]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: signedForm(series) });
     expect(relay.ff1.seen[2]?.["ctr"]).toBe((relay.ff1.seen[1]?.["ctr"] as number) + 1);
     expect((await readStoredDisplayGrant(testOrigin))?.capabilities?.features).toEqual([]);
 
@@ -1002,7 +1015,7 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     });
     await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory, timeoutMs: 300 });
     expect(ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
-    expect(ff1.seen[1]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: series });
+    expect(ff1.seen[1]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: signedForm(series) });
     expect((await readStoredDisplayGrant(testOrigin))?.capabilities).toBeUndefined();
 
     answerStatus = true;
@@ -1072,7 +1085,7 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     const relay = largeCastDevice(grants, () => ({ ok: true, res: advertisesGz }));
     await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
-    expect(inflated(relay.ff1.seen[1]?.["req"])).toEqual(series);
+    expect(inflated(relay.ff1.seen[1]?.["req"])).toEqual(signedForm(series));
   });
 
   it("refuses a playlist over the FF1's advertised limits before sending it", async () => {
@@ -1089,7 +1102,7 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     const relay = largeCastDevice(grants, () => ({ ok: true, res: advertisesGz }));
     await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["getDeviceStatus", "displayPlaylist"]);
-    expect(inflated(relay.ff1.seen[1]?.["req"])).toEqual(series);
+    expect(inflated(relay.ff1.seen[1]?.["req"])).toEqual(signedForm(series));
     expect((await readStoredDisplayGrant(testOrigin))?.capabilities?.limits).toEqual(advertisesGz.limits);
   });
 
@@ -1131,7 +1144,7 @@ describe("displayDp1Playlist: compressed casts and the FF1's limits (feral-file#
     await displayDp1Playlist({ session, playlist: series, socketFactory: relay.socketFactory });
     expect(relay.ff1.seen.map((claims) => claims["cmd"])).toEqual(["displayPlaylist", "getDeviceStatus", "displayPlaylist"]);
     expect(relay.ff1.seen[0]?.["req"]).toHaveProperty("dp1_call_gz");
-    expect(relay.ff1.seen[2]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: series });
+    expect(relay.ff1.seen[2]?.["req"]).toEqual({ intent: { action: "now_display" }, dp1_call: signedForm(series) });
   });
 
   it("keeps the cached limits when the read before a refusal cannot tell, and refuses locally", async () => {

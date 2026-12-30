@@ -73,6 +73,8 @@ receives the playlist over HTTPS and forwards it to the FF1.
 - A [DP-1](https://github.com/display-protocol/dp1) playlist document for the
   works the visitor selected. DP-1 is an open spec; each playlist item points
   at a URL the FF1 can render (artwork pages, media files, generative works).
+  It may be unsigned: the library signs it before sending. See "Playlist
+  signatures" in the library README.
 - Nothing server-side. No API key, no registration, no backend changes. The
   hosted Mint Pairing Broker at `https://handoff.feralfile.com` is the default
   and is open for integration use.

@@ -141,6 +141,21 @@ from a verified relay v2 reply. It returns `landscape`, `portrait`,
 `landscapeReverse`, or `portraitReverse`. A legacy relayer session or FF OS
 that refuses the query raises `device_unsupported`.
 
+## Playlist signatures
+
+An Art Computer that checks signatures plays a DP-1 document only with a
+`feed` or `curator` signature. `displayDp1Playlist` (and the wrapped button)
+signs a playlist that carries none, as `curator`, with a key made in the page
+for that one document and then discarded. Such a signature does not identify
+your site; sign the playlist yourself to do that. A playlist that already has
+`signatures` or a legacy `signature` is sent unchanged, so sign again after you
+edit one. An Art Computer that checks signatures refuses a playlist whose only
+signature is the legacy one; remove it, or add a `signatures` entry.
+
+Signing uses the browser's own Ed25519 (Chrome 137, Firefox 129, Safari 17). An
+older browser sends the playlist unsigned, and an Art Computer that checks
+signatures refuses it (`display_rejected`).
+
 ## Large playlists
 
 A display grant sends a playlist in whichever form the Art Computer takes
