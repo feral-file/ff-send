@@ -26,6 +26,7 @@ import {
   type StoredCapabilities,
   type StoredDisplayGrant
 } from "./grantStore.js";
+import { signedPlaylist } from "./playlistSignature.js";
 import { readStoredRelayerSession, removeStoredRelayerSession } from "./sessionStore.js";
 import { onPageVisible, pageHidden, watchPageHidden } from "./visibility.js";
 
@@ -355,15 +356,18 @@ function toError(error: unknown): Error {
  * compressed where the FF1 accepts that; with a relayer session it POSTs the
  * playlist to the legacy relayer's `/api/cast`. A playlist the Art Computer
  * cannot take fails with `playlist_too_large`, before anything is sent where
- * that is known in advance. The credential never leaves this origin's
+ * that is known in advance. A playlist without a signature is signed first
+ * (src/playlistSignature.ts). The credential never leaves this origin's
  * storage; `session` names the pairing this page obtained.
  */
 export async function displayDp1Playlist(options: DisplayDp1PlaylistOptions): Promise<void> {
   const { session } = options;
-  if (session.kind === "relayerSession") {
-    return acrossSuspension((stillWanted) => castWithRelayerSession(options, session, stillWanted));
-  }
-  return acrossSuspension((stillWanted) => displayWithGrant(options, session, stillWanted));
+  // Signed once, so a resend carries the same document.
+  const playlist = signedPlaylist(options.playlist);
+  return acrossSuspension(async (stillWanted) => {
+    const signed = { ...options, playlist: await playlist };
+    return session.kind === "relayerSession" ? castWithRelayerSession(signed, session, stillWanted) : displayWithGrant(signed, session, stillWanted);
+  });
 }
 
 /** A status read's deadline when it only decides how a cast is sent. */

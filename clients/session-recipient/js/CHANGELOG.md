@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **An unsigned playlist is signed before it is sent.** An Art Computer that
+  checks signatures refuses a DP-1 document without a `feed` or `curator`
+  signature. The library now adds a `curator` signature, made with a one-time
+  key, to a playlist that has none. A playlist that already carries a signature
+  is sent unchanged. No change is needed on your site beyond upgrading. A
+  browser without Ed25519 (Chrome before 137, Firefox before 129, Safari before
+  17) sends the playlist unsigned, as before.
+- `canonicalJson` sorts members by UTF-16 code unit (RFC 8785) instead of by
+  the browser's locale.
+
 ## 0.7.1
 
 - **Large casts go to the Art Computer alone, two chunks at a time**
